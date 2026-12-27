@@ -49,7 +49,7 @@ interface Level {
                 [style]="{left:0,top:0,width:scene.width*scene.viewTransform.scale,
                   height:scene.height*scene.viewTransform.scale,opacity:pattern.opacity}"/>
             }
-            @if (surface(); as texture) {
+            @if (!layers() && surface(); as texture) {
               <image class="layer" testID="map-surface" [src]="texture.uri" resizeMode="stretch"
                 [style]="{left:0,top:0,width:scene.width*scene.viewTransform.scale,
                   height:scene.height*scene.viewTransform.scale,opacity:texture.opacity}"/>
@@ -58,6 +58,10 @@ interface Level {
           @if (layers(); as planes) {
             @for (plane of planes; track plane.key) {
               <view class="plane" [testID]="'map-plane-'+plane.key" [collapsable]="false">
+                @if (plane.surface;as tile){
+                  <image class="layer" testID="map-surface" [src]="tile.uri" resizeMode="stretch"
+                    [style]="{left:0,top:0,width:scene.width,height:scene.height,opacity:tile.opacity}"/>
+                }
                 @if (plane.svg) { <ng-icon class="drawing" [svg]="plane.svg"/> }
                 @if (plane.texture;as pattern){
                   <image class="layer" testID="map-pattern" [src]="pattern.uri" resizeMode="stretch"

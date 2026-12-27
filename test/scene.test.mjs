@@ -472,3 +472,11 @@ test('Core rich runs retain styles, bounds and escaped text on ordered export',(
   assert.match(svg,/font-weight="bold"/);
   assert.doesNotMatch(svg,/<Y>/);
 });
+
+test('caption placement follows the Core priority list when two anchors coincide',()=>{
+  const f=ok(layout(data,360,240,0));
+  const a={id:'a',text:'A',target:{kind:'region',id:'east'},offset:{x:-40,y:0}};
+  const labels=mapCaptions(f,[a,{...a,id:'b',text:'B',distance:16,positions:['center','above','below']}]);
+  assert.equal(labels.length,2);
+  assert.notEqual(labels[0].y,labels[1].y);
+});

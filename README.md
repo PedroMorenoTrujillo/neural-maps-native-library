@@ -174,3 +174,9 @@ Usa `remoteRaster(layer, {origins: ['https://tiles.example.org']})` con una capa
 Se solicitan solo las teselas visibles, cuatro simultáneas. Caché en memoria de 64 PNG y 16 MiB de caracteres codificados por mapa. Las teselas no-store se retiran al salir de vista. Plazo predeterminado de 15 segundos, PNG cuadrados de hasta 1024 px y 1 MiB. Sin lectura progresiva el límite se verifica después de leer la respuesta. Hay reintento manual. Exportar requiere todas las teselas y permiso de inclusión mediante `allowExport: true`. Si falta alguno se devuelve una cadena vacía. La atribución se incluye en el SVG.
 
 Admite una imagen RGBA decodificada de hasta 128×128 en `paint.texture`, con `regionIds` y `opacity` opcionales. Se recorta a un máximo de 256 px por lado. Usa líneas y fragmentos con estilo de Core en `MapCaption.richText`, con alternativa de texto sencillo y controles accesibles.
+
+### Interpolación y etiquetas · Interpolation and captions
+
+**ES** En `surface`, ajusta `blur` de 0 a 8 y `edgeFeather` de 0 a 36 píxeles lógicos. Se redondean a la resolución de la textura de hasta 224 px. El suavizado conserva la cobertura y el difuminado reduce el alfa hacia los huecos sin modificar valores ni selección. `showSourceBorders` aplica el trazo de las celdas también con orden de capas explícito. En `MapCaption`, `positions: ['center','above','below']` y `distance: 16` permiten a Core buscar sitios alternativos. Por defecto se usa solo el centro.
+
+**EN** Use `surface.blur` from 0 to 8 and `surface.edgeFeather` from 0 to 36 logical pixels, rounded at the texture resolution of up to 224 px. Smoothing preserves coverage and feathering attenuates alpha near gaps. Both leave values and picking unchanged. `showSourceBorders` uses the source cell stroke even with explicit layer order. Set `MapCaption.positions` to `['center','above','below']` and `distance` to 16 to let Core resolve collisions at alternative positions. Center only is the default.

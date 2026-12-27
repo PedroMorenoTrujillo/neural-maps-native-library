@@ -73,3 +73,44 @@ test('wrapped polar grids rotate by meridian without invalidating the scene',()=
     assert.equal(targetAt(f,point)?.id,'21');
   }
 });
+
+import {orderedLayers} from '../dist/scene.js';
+import {filterSurface} from '../dist/filters.js';
+
+test('display filters keep transparent holes, form smooth Euclidean edges and preserve data',()=>{
+  const pitch=9*4+1,rows=new Uint8ClampedArray(9*pitch);
+  for(let y=0;y<9;y++)for(let x=0;x<9;x++){
+    rows.set([x<4?0:255,0,20,x===4&&y===4?0:255],pitch*y+x*4+1);
+  }
+  filterSurface(rows,9,9,2,4);
+  const alpha=(x,y)=>rows[y*pitch+4*x+4];
+  assert.equal(alpha(4,4),0);
+  assert.equal(alpha(4,3),40);
+  assert.ok(alpha(3,3)>alpha(4,3)&&alpha(3,3)<alpha(4,2));
+  assert.equal(alpha(0,0),255);
+  assert.ok(rows[3*pitch+13]>0&&rows[3*pitch+13]<255);
+  for(let y=0;y<9;y++)assert.equal(rows[pitch*y],0);
+});
+
+test('ordered surfaces retain image, vector borders and unfiltered picking across zoom',()=>{
+  const layer=ok(prepareGeoHeatmapLayer([0,10,20,30].map((value,i)=>({
+    id:String(i),coordinate:[2*(i%2)-1,2*Math.floor(i/2)-1],value,
+  })),{id:'colors',colSize:2,rowSize:2,source,style:{stroke:'#116622',strokeWidth:1}}));
+  const spec={layerId:layer.id,method:'bilinear',edgeFeather:28,blur:4,showSourceBorders:true};
+  const data={map,data:[],areaLayers:[layer],viewGeometry:layer.map,surface:spec,
+    layerOrder:[{target:{kind:'area',layerId:layer.id},zIndex:3}]};
+  const base=layout(data,340,270,0);
+  for(const f of [ok(base),ok(viewport(base,zoom(ok(base),1.25,{x:170,y:135})))]) {
+    const raster=surfaceImage(f,data);
+    const planes=orderedLayers(f,undefined,data);
+    const area=planes.find(p=>p.key==='area-colors');
+    assert.equal(area.surface.uri,raster.uri);
+    const output=renderMapSvg(f,undefined,data);
+    assert.ok(output.includes(raster.uri)&&output.indexOf('#116622')>output.indexOf(raster.uri));
+    const off=renderMapSvg(f,undefined,{...data,surface:{...spec,showSourceBorders:false}});
+    assert.ok(off.includes(raster.uri)&&!off.includes('#116622'));
+    const hit=targetAt(f,sourceCoordinateToPixel(f,[-.5,-.5]),raster);
+    assert.equal(hit.id,'0');
+    assert.ok(Math.abs(hit.surfaceValue-7.5)<1e-6);
+  }
+});

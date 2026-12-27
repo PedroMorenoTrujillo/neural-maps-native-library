@@ -48,6 +48,9 @@ export interface MapCaption {
   rotation?:number;
   offset?:XY;
   priority?:number;
+  /** Core collision fallback order. Defaults to the exact anchor. */
+  distance?:number;
+  positions?:Parameters<typeof layoutLabels>[0][number]['positions'];
 }
 export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[]) {
   const candidates=rows.flatMap(row=>{
@@ -56,7 +59,7 @@ export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[]) {
     if(!point || !row.text) return [];
     const anchor={x:point.x+(row.offset?.x??0),y:point.y+(row.offset?.y??0)};
     return [{id:row.id,text:row.text,anchor,richText:row.richText,rotation:row.rotation??0,priority:row.priority??1,
-      positions:['center' as const],fontSize:11,lineHeight:16}];
+      distance:row.distance,positions:row.positions??['center' as const],fontSize:11,lineHeight:16}];
   });
   const result=layoutLabels(candidates,{width:frame.width,height:frame.height,padding:3,maxLabels:80});
   return result.status==='ok'?result.value.labels.map(label=>{

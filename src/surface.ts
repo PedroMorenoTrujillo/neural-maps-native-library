@@ -5,9 +5,14 @@ import {
   type MapFrame, type Position, type PreparedAreaLayer, type PreparedContourField,
 } from '@neural-maps/core';
 
-export type NativeSurface =
+import {filterSurface} from './filters.js';
+
+export type NativeSurface = (
   | {layerId:string; method:'nearest'|'bilinear'; wrapLongitude?:boolean}
-  | {layerId:string; field:PreparedContourField};
+  | {layerId:string; field:PreparedContourField}) & {
+    /** Logical pixels, limited to 8 / 36 respectively. */
+    blur?:number; edgeFeather?:number; showSourceBorders?:boolean;
+  };
 
 function samplers(layer:PreparedAreaLayer, spec:NativeSurface) {
   if ('field' in spec) {
@@ -50,6 +55,8 @@ export function surfaceImage(frame:MapFrame,options:{
       if (v!==undefined) pair.colors.write(v,bytes,row*stride+1+4*col);
     }
   }
+  const radius=(v:number|undefined,max:number)=>Number.isFinite(v)?Math.round(Math.max(0,Math.min(v!,max))*ratio):0;
+  filterSurface(bytes,w,h,radius(spec.blur,8),radius(spec.edgeFeather,36));
   return {id:layer.id,opacity:layer.style.opacity,uri:png(w,h,bytes),
     sample:(pos:Position)=>pair.values.valueAt(pos)};
 }
