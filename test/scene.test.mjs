@@ -431,3 +431,44 @@ test('inset pan and focal zoom survive simultaneous main camera changes',()=>{
     assert.equal(f.insets[0].frame.camera.zoom,1);
   }
 });
+
+import {inflateSync} from 'node:zlib';
+import {textureImage,tilePng} from '../dist/presentation.js';
+
+test('RGBA tiles clip to chosen islands and preserve transparent holes through zoom',()=>{
+  const texture={width:1,height:1,rgba:Uint8Array.of(10,15,20,255),regionIds:['west']};
+  const paint={texture};
+  assert.throws(()=>tilePng(257,texture.rgba),RangeError);
+  assert.equal(textureImage(frame,{texture:{...texture,width:20}}),undefined);
+  for(const f of [frame,ok(viewport({status:'ok',value:frame},zoom(frame,1.15)))]){
+    const image=textureImage(f,paint);
+    const png=Buffer.from(image.uri.split(',')[1],'base64');
+    const w=png.readUInt32BE(16),h=png.readUInt32BE(20);
+    const scan=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
+    const alpha=(lon,lat)=>{
+      const p=point(f,lon,lat);
+      return scan[Math.floor(p.y*h/f.height)*(4*w+1)+4*Math.floor(p.x*w/f.width)+4];
+    };
+    assert.equal(alpha(-8,0),255);
+    assert.equal(alpha(-5,0),0);
+    assert.equal(alpha(4,0),0);
+    assert.ok(renderMapSvg(f,undefined,{paint}).includes(image.uri));
+  }
+});
+
+test('Core rich runs retain styles, bounds and escaped text on ordered export',()=>{
+  const richText={lines:[{runs:[{text:'X & <Y>',fontWeight:'bold',color:'#114455'}]},
+    {runs:[{text:'12',fontStyle:'italic',fontSize:12}]}]};
+  const model={...data,captions:[{id:'east',target:{kind:'region',id:'east'},text:'fallback',richText,
+    offset:{x:-40,y:0}}],layerOrder:[{target:{kind:'labels'},zIndex:3}]};
+  const f=ok(layout(model,360,240,0));
+  const [label]=mapCaptions(f,model.captions);
+  assert.equal(label.rich.runs.length,2);
+  assert.ok(label.rich.height>=32);
+  assert.equal(targetAt(f,{x:label.x,y:label.y+11},undefined,model).id,'east');
+  const svg=renderMapSvg(f,undefined,model);
+  assert.match(svg,/X &amp; &lt;Y&gt;/);
+  assert.match(svg,/font-style="italic"/);
+  assert.match(svg,/font-weight="bold"/);
+  assert.doesNotMatch(svg,/<Y>/);
+});

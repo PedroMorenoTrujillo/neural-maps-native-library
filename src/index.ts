@@ -1,8 +1,10 @@
 export type {GlobeSector} from './globe.js';
 export type {Highlight,PointDrag,MapCaption,RegionChart,ChartPart,ChartHit} from './studio.js';
 export {mapCaptions,dragCoordinate,chartAt} from './studio.js';
-export type {MapPaint,LocalRaster,InsetCamera} from './presentation.js';
-export {worldTile,rasterTiles,insetView} from './presentation.js';
+export {remoteRaster,TileSession} from './remote.js';
+export type {RasterAccess,RasterStatus} from './remote.js';
+export type {MapPaint,ImageTexture,LocalRaster,InsetCamera} from './presentation.js';
+export {worldTile,tilePng,rasterTiles,insetView,textureImage} from './presentation.js';
 export {NativeMap} from './native-map.js';
 export {layout, viewport, clusterCamera, legend, targetAt, regionAt, renderMapSvg, zoom} from './scene.js';
 export type {NativeMapData, NativeMapSelection, NativeMapTarget, NativeProjection} from './scene.js';

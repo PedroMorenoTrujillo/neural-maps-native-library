@@ -83,7 +83,9 @@ export function tileLabels(frame:MapFrame) {
   }));
 }
 
-export function labelsFor(frame:MapFrame,options:MapDecorations,slot?:'labels'|'markers') {
+type TextPlacement={id:string;text:string;x:number;y:number;width:number;rotation?:number;
+  rich?:ReturnType<typeof mapCaptions>[number]['rich']};
+export function labelsFor(frame:MapFrame,options:MapDecorations,slot?:'labels'|'markers'):TextPlacement[] {
   const captions=slot?options.captions?.filter(c=>!!c.marker===(slot==='markers')):options.captions;
   const labels=slot!=='markers';
   return [...mapCaptions(frame,captions),...(labels&&options.lineLabels?lineLabels(frame):[]),
@@ -97,8 +99,13 @@ export function decorationSvg(frame: MapFrame, options: MapDecorations) {
 export function decorationMarkup(boxes:ReturnType<typeof imageBoxes>,texts:ReturnType<typeof labelsFor>) {
   const images=boxes.map(i=>
     `<image href="${i.uri}" x="${i.x-i.width/2}" y="${i.y-i.height/2}" width="${i.width}" height="${i.height}" opacity="${i.opacity}" preserveAspectRatio="none" transform="rotate(${i.rotation} ${i.x} ${i.y})"/>`);
+  const escape=(text:string)=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   const labels=texts.map(l=>{
-    const text=l.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+    if('rich' in l && l.rich){
+      const runs=l.rich.runs.map(r=>`<text x="${r.x}" y="${r.y}" dominant-baseline="central" fill="${r.color}" font-size="${r.fontSize}" font-weight="${r.fontWeight}" font-style="${r.fontStyle}">${escape(r.text)}</text>`).join('');
+      return `<g transform="rotate(${l.rotation??0} ${l.x} ${l.y})"><rect x="${l.x-l.width/2}" y="${l.y-l.rich.height/2}" width="${l.width}" height="${l.rich.height}" rx="3" fill="#ffffff"/>${runs}</g>`;
+    }
+    const text=escape(l.text);
     return `<text x="${l.x}" y="${l.y}" transform="rotate(${l.rotation} ${l.x} ${l.y})" text-anchor="middle" dominant-baseline="central" font-size="11" stroke="white" stroke-width="3" paint-order="stroke" fill="#123249">${text}</text>`;
   });
   return images.join('')+labels.join('');

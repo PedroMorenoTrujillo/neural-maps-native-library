@@ -56,6 +56,10 @@ export function surfaceImage(frame:MapFrame,options:{
 
 // A bounded RGBA PNG, filter 0 and stored DEFLATE blocks. No DOM, Buffer or filesystem in Hermes.
 export function png(w:number,h:number,raw:Uint8ClampedArray) {
+  return pngDataUri(pngBytes(w,h,raw));
+}
+
+export function pngBytes(w:number,h:number,raw:Uint8ClampedArray) {
   const word=(v:number)=>[v>>>24,v>>>16&255,v>>>8&255,v&255];
   const bytes=[137,80,78,71,13,10,26,10];
   function chunk(name:string,body:number[]) {
@@ -86,6 +90,10 @@ export function png(w:number,h:number,raw:Uint8ClampedArray) {
   data.push(...word(b*65536+a));
   chunk('IDAT',data);
   chunk('IEND',[]);
+  return Uint8Array.from(bytes);
+}
+
+export function pngDataUri(bytes:Uint8Array){
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   let uri='data:image/png;base64,';
   for (let i=0;i<bytes.length;i+=3) {

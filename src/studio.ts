@@ -43,6 +43,8 @@ export interface MapCaption {
   marker?:boolean;
   target:Extract<Highlight,{kind:'region'|'point'}>;
   text:string;
+  /** Core rich text. Plain text remains the accessible fallback. */
+  richText?:Parameters<typeof layoutLabels>[0][number]['richText'];
   rotation?:number;
   offset?:XY;
   priority?:number;
@@ -53,13 +55,25 @@ export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[]) {
     const point=t.kind==='region'?getMapFeature(frame,t.id)?.anchor:getMapPoint(frame,t.layerId,t.id);
     if(!point || !row.text) return [];
     const anchor={x:point.x+(row.offset?.x??0),y:point.y+(row.offset?.y??0)};
-    return [{id:row.id,text:row.text,anchor,rotation:row.rotation??0,priority:row.priority??1,
+    return [{id:row.id,text:row.text,anchor,richText:row.richText,rotation:row.rotation??0,priority:row.priority??1,
       positions:['center' as const],fontSize:11,lineHeight:16}];
   });
   const result=layoutLabels(candidates,{width:frame.width,height:frame.height,padding:3,maxLabels:80});
-  return result.status==='ok'?result.value.labels.map(label=>({
-    ...label,width:Math.ceil(label.renderedLines![0].width)+6,
-  })):[];
+  return result.status==='ok'?result.value.labels.map(label=>{
+    const lines=label.renderedLines!;
+    const width=Math.ceil(Math.max(...lines.map(line=>line.width)))+6;
+    const height=lines.reduce((sum,line)=>sum+line.height,0);
+    const rich=candidates[label.index]?.richText?{
+      height,runs:lines.flatMap(line=>line.runs.map(run=>({
+        text:run.text,x:run.x,y:run.y,width:Math.ceil(run.width)+2,height:line.height,
+        color:run.color&&/^#[a-f0-9]{6}$/i.test(run.color)?run.color:'#123249',
+        fontSize:run.fontSize,fontWeight:run.fontWeight==='bold'?'bold':'normal',
+        fontStyle:run.fontStyle==='italic'?'italic':'normal',
+      }))),
+    }:undefined;
+    return {...label,width,rich};
+  }):[];
+
 }
 
 export interface ChartPart {id:string;value:number;color:string}

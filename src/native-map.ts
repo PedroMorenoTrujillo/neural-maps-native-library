@@ -1,4 +1,5 @@
-import {insetView,rasterTiles,paint,type InsetCamera} from './presentation.js';
+import {TileSession} from './remote.js';
+import {insetView,textureImage,rasterTiles,paint,type InsetCamera} from './presentation.js';
 import {mapCaptions,chartAt,dragCoordinate,type PointDrag,type Highlight,type ChartHit,type MapCaption,type RegionChart} from './studio.js';
 import {surfaceImage} from './surface.js';
 import {clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
@@ -33,7 +34,7 @@ interface Level {
         <view class="drawing" pointerEvents="none" [accessible]="false"
               [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants">
           @for (tile of tilesXYZ();track tile.key+'-'+tile.worldColumn) {
-            <image class="layer" [testID]="'xyz-'+tile.key" resizeMode="stretch" [src]="tile.uri"
+            <image class="layer" [testID]="'xyz-'+tile.key" resizeMode="stretch" [src]="tile.uri" (error)="tileSession()?.decodingFailed(tile,tile.uri)"
               [style]="{left:tile.x,top:tile.y,width:tile.size+.3,height:tile.size+.3,opacity:tile.opacity}"/>
             @if(tile.grid){
               <text class="line-caption" [style]="{left:tile.x+4,top:tile.y+4}">{{tile.key}}</text>
@@ -43,6 +44,11 @@ interface Level {
             [style.height]="scene.height * scene.viewTransform.scale"
             [style.left]="scene.viewTransform.offsetX" [style.top]="scene.viewTransform.offsetY">
             <ng-icon class="drawing" [svg]="baseSvg()"/>
+            @if (texture(); as pattern) {
+              <image class="layer" testID="map-pattern" [src]="pattern.uri" resizeMode="stretch"
+                [style]="{left:0,top:0,width:scene.width*scene.viewTransform.scale,
+                  height:scene.height*scene.viewTransform.scale,opacity:pattern.opacity}"/>
+            }
             @if (surface(); as texture) {
               <image class="layer" testID="map-surface" [src]="texture.uri" resizeMode="stretch"
                 [style]="{left:0,top:0,width:scene.width*scene.viewTransform.scale,
@@ -53,14 +59,30 @@ interface Level {
             @for (plane of planes; track plane.key) {
               <view class="plane" [testID]="'map-plane-'+plane.key" [collapsable]="false">
                 @if (plane.svg) { <ng-icon class="drawing" [svg]="plane.svg"/> }
+                @if (plane.texture;as pattern){
+                  <image class="layer" testID="map-pattern" [src]="pattern.uri" resizeMode="stretch"
+                    [style]="{left:0,top:0,width:scene.width,height:scene.height,opacity:pattern.opacity}"/>
+                }
                 @for (item of plane.images; track item.key) {
                   <image class="layer" [testID]="'map-image-'+item.id" [src]="item.uri" resizeMode="stretch"
                     [style]="{left:item.x-item.width/2,top:item.y-item.height/2,width:item.width,height:item.height,
                       opacity:item.opacity,transform:'rotate('+item.rotation+'deg)'}"/>
                 }
                 @for (label of plane.labels; track label.id) {
+                  @if (rich(label);as block) {
+                    <view class="rich" [testID]="'map-rich-'+label.id" [style]="{left:label.x-label.width/2,top:label.y-block.height/2,
+                        width:label.width,height:block.height,transform:'rotate('+(label.rotation??0)+'deg)'}">
+                      @for (run of block.runs;track $index){
+                        <text class="layer" [allowFontScaling]="false" [numberOfLines]="1" [style]="{
+                          left:run.x-label.x+label.width/2,top:run.y-label.y+(block.height-run.height)/2,
+                          width:run.width,height:run.height,lineHeight:run.height,color:run.color,
+                          fontSize:run.fontSize,fontWeight:run.fontWeight,fontStyle:run.fontStyle}">{{run.text}}</text>
+                      }
+                    </view>
+                  } @else {
                   <text class="line-caption" [testID]="'map-caption-'+label.id" [numberOfLines]="1" [allowFontScaling]="false"
                     [style]="{left:label.x-label.width/2,top:label.y-8,width:label.width,transform:'rotate('+label.rotation+'deg)'}">{{label.text}}</text>
+                  }
                 }
               </view>
             }
@@ -76,8 +98,20 @@ interface Level {
               [style]="{left:label.x-label.width/2,top:label.y-8,width:label.width}">{{label.text}}</text>
           }
           @for (label of labels(); track label.id) {
+            @if (rich(label);as block) {
+              <view class="rich" [testID]="'map-rich-'+label.id" [style]="{left:label.x-label.width/2,top:label.y-block.height/2,
+                  width:label.width,height:block.height,transform:'rotate('+(label.rotation??0)+'deg)'}">
+                @for (run of block.runs;track $index){
+                  <text class="layer" [allowFontScaling]="false" [numberOfLines]="1" [style]="{
+                    left:run.x-label.x+label.width/2,top:run.y-label.y+(block.height-run.height)/2,
+                    width:run.width,height:run.height,lineHeight:run.height,color:run.color,
+                    fontSize:run.fontSize,fontWeight:run.fontWeight,fontStyle:run.fontStyle}">{{run.text}}</text>
+                }
+              </view>
+            } @else {
             <text class="line-caption" testID="map-line-label" [numberOfLines]="1" [allowFontScaling]="false"
               [style]="{left:label.x-label.width/2,top:label.y-8,width:label.width,transform:'rotate('+label.rotation+'deg)'}">{{label.text}}</text>
+            }
           }
           }
           @for (group of groups(); track group.key) {
@@ -330,6 +364,14 @@ interface Level {
           </pressable>
         }
       </view>
+      @if (tileState(); as status) {
+        <text testID="map-raster-status" accessibilityLiveRegion="polite">{{en()?'Tiles':'Teselas'}} · {{status.loaded}} {{en()?'loaded':'cargadas'}} · {{status.pending}} {{en()?'pending':'pendientes'}} · {{status.failed}} {{en()?'failed':'fallidas'}}</text>
+        @if (status.failed) {
+          <pressable class="control" accessibilityRole="button" testID="map-raster-retry" (press)="tileSession()?.retry()">
+            <text>{{en()?'Retry missing tiles':'Reintentar teselas pendientes'}}</text>
+          </pressable>
+        }
+      }
       @for (credit of credits(); track $index) {
         <text class="source">{{credit}}</text>
       }
@@ -342,6 +384,7 @@ interface Level {
     .label { flex-shrink: 1; }
     .mini { position: absolute; right: 8px; bottom: 8px; background-color: #ffffff; overflow: hidden; }
     .window { position: absolute; border-color: #ae3612; border-width: 2px; }
+    .rich { position: absolute; background-color: #ffffff; border-radius: 3px; }
     .line-caption { position: absolute; height: 16px; line-height: 16px; font-size: 11px; text-align: center; background-color: #ffffff; border-radius: 4px; }
     .count { position: absolute; width: 36px; height: 18px; text-align: center; line-height: 18px; font-size: 12px; color: #ffffff; font-weight: 700; }
     .plot { width: 100%; overflow: hidden; background-color: #e6f4f7; border-radius: 16px; }
@@ -457,9 +500,20 @@ export class NativeMap {
     return target && frame ? describe(frame, target, this.level().path) : this.selection();
   });
   protected readonly background=computed(()=>paint(this.source().paint?.background,'#e6f4f7'));
+  protected readonly texture=computed(()=>{
+    const base=this.base();
+    return base?.status==='ok'&&!this.source().layerOrder?textureImage(base.value,this.source().paint):undefined;
+  });
+  private readonly tileRevision=signal(0);
+  protected readonly tileSession=computed(()=>{
+    const spec=this.source().raster;
+    return spec?.remote?new TileSession(spec,()=>this.tileRevision.update(n=>n+1)):undefined;
+  });
+  protected readonly tileState=computed(()=>{this.tileRevision();return this.tileSession()?.status;});
   protected readonly tilesXYZ=computed(()=>{
+    this.tileRevision();
     const frame=this.frame();
-    return frame?rasterTiles(frame,this.source().raster):[];
+    return frame?rasterTiles(frame,this.tileSession()?.raster??this.source().raster):[];
   });
   // A sibling recognizer prevents the parent from also consuming an inset drag.
   // Keep the same recognizer until the pinch ends, even as the scale crosses 1.
@@ -583,6 +637,9 @@ export class NativeMap {
     const result=describeColorScale(layer.colorScale,values,{tickCount:4});
     return [layer.id,result.status==='ok'?result.value:undefined] as const;
   })));
+  protected rich(label:object) {
+    return (label as {rich?:ReturnType<typeof mapCaptions>[number]['rich']}).rich;
+  }
   protected readonly labels = computed(() => {
     const frame = this.frame();
     return frame ? [...mapCaptions(frame,this.decorations().captions),...(this.source().lineLabels?lineLabels(frame):[])] : [];
@@ -691,6 +748,16 @@ export class NativeMap {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.stop());
+    effect(cleanup=>{
+      const session=this.tileSession();
+      if(session)cleanup(()=>session.dispose());
+    });
+    effect(()=>{
+      const session=this.tileSession();
+      if(!session)return;
+      const frame=this.frame();
+      untracked(()=>session.update(frame));
+    });
     effect(()=>{
       const focus=this.focus(),size=this.size();
       this.source();
@@ -707,7 +774,8 @@ export class NativeMap {
 
   exportSvg(): string {
     const frame = this.frame();
-    return frame ? renderMapSvg(frame, this.selection(), this.decorations()) : '';
+    const options=this.decorations();
+    return frame ? renderMapSvg(frame, this.selection(), {...options,raster:this.tileSession()?.raster??options.raster}) : '';
   }
 
   protected measure(event: LayoutEvent) {

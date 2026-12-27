@@ -1,4 +1,4 @@
-import {paint,rasterSvg,type LocalRaster,type MapPaint} from './presentation.js';
+import {paint,textureImage,rasterSvg,type LocalRaster,type MapPaint} from './presentation.js';
 import type {MapLayerOrderEntry,MapInsetOptions,MapDrawTarget} from '@neural-maps/core';
 import {chartSvg,highlightSvg} from './studio.js';
 import {globeSvg,sectorAt,type GlobeSector} from './globe.js';
@@ -132,7 +132,8 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
           const dx=point.x-label.x,dy=point.y-label.y,angle=(label.rotation??0)*Math.PI/180;
           const localX=dx*Math.cos(angle)+dy*Math.sin(angle);
           const localY=dy*Math.cos(angle)-dx*Math.sin(angle);
-          if(Math.abs(localX)>label.width/2||Math.abs(localY)>8)continue;
+          const halfHeight='rich' in label&&label.rich?label.rich.height/2:8;
+          if(Math.abs(localX)>label.width/2||Math.abs(localY)>halfHeight)continue;
           const row=options.captions.find(c=>c.id===label.id);
           if(row)return row.target;
         }
@@ -301,10 +302,10 @@ export function orderedLayers(frame:MapFrame,target:NativeMapTarget|undefined,op
   const parts=stackParts(frame,options.highlights?undefined:target,options);
   const top=highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts);
   if(top)parts.push({key:'emphasis',images:[],labels:[],content:top});
-  return parts.map(({key,content,images,labels})=>({key,images,labels,svg:content?svg(frame,content):''}));
+  return parts.map(({key,content,images,labels})=>({key,images,labels,texture:key==='source'?textureImage(frame,options.paint):undefined,svg:content?svg(frame,content):''}));
 }
-function ordered(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation,includeText=false) {
-  return stackParts(frame,options.highlights?undefined:target,options).map(p=>p.content+
+function ordered(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation,includeText=false,textureMarkup='') {
+  return stackParts(frame,options.highlights?undefined:target,options).map(p=>p.content+(p.key==='source'?textureMarkup:'')+
     (includeText?decorationMarkup(p.images,p.labels):'')).join('');
 }
 
@@ -325,7 +326,7 @@ function polygons(frame: MapFrame, baseOnly = false,options?:Presentation) {
     if(!options?.raster) paths.push(`<path fill-rule="evenodd" d="${region.path}" fill="${fill}"/>`);
     if (outline) paths.push(`<path d="${outline}" fill="none" stroke="${paint(options?.paint?.border,'#ffffff')}" stroke-width="${frame.baseFeatures.length > 40 ? 0.4 : 1.5}"/>`);
   }
-  if(options?.paint?.texture){
+  if(typeof options?.paint?.texture==='string'){
     const step=Math.max(9,Math.ceil(Math.max(frame.width,frame.height)/85));
     const marks:string[]=[];
     for(let y=step/2;y<frame.height;y+=step)for(let x=step/2;x<frame.width;x+=step){
@@ -344,12 +345,18 @@ export function renderBase(frame: MapFrame, options?:Presentation & Pick<NativeM
 
 export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: Presentation & Pick<NativeMapData,'surface'|'areaLayers'|'sharedScale'|'sectors'|'activeSector'> = {}): string {
   const target = typeof selected === 'string' ? {kind: 'region' as const, id: selected} : selected;
+  const tiles=rasterSvg(frame,options.raster);
+  if(options.raster?.remote&&!tiles)return '';
+  const texture=textureImage(frame,options.paint);
+  const textureMarkup=texture?`<image href="${texture.uri}" x="0" y="0" width="${frame.width}" height="${frame.height}" opacity="${texture.opacity}" preserveAspectRatio="none"/>`:'';
+  const credit=options.raster?.layer.source.attribution;
+  const metadata=credit?'<desc>'+credit.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</desc>':'';
   const raster=surfaceImage(frame,options);
   const image=raster ? `<image href="${raster.uri}" width="${frame.width}" height="${frame.height}" opacity="${raster.opacity}" preserveAspectRatio="none"/>` : '';
   const background=options.paint?`<path d="M0 0H${frame.width}V${frame.height}H0Z" fill="${paint(options.paint.background,'#e6f4f7')}"/>`:'';
-  const content=options.layerOrder?ordered(frame,target,options,true):polygons(frame,false,options)+image+
+  const content=options.layerOrder?ordered(frame,target,options,true,textureMarkup):polygons(frame,false,options)+textureMarkup+image+
     foreground(frame,options.highlights?undefined:target,undefined,options.images,raster?.id);
   const insets=frame.insets.map(i=>`<svg x="${i.bounds.left}" y="${i.bounds.top}" width="${i.frame.width}" height="${i.frame.height}" overflow="hidden"><path d="M0 0H${i.frame.width}V${i.frame.height}H0Z" fill="#e6f4f7"/>${polygons(i.frame)+foreground(i.frame,target)}</svg>`).join('');
-  return svg(frame,background+rasterSvg(frame,options.raster)+globeSvg(frame,options.sectors,options.activeSector)+content+
+  return svg(frame,metadata+background+tiles+globeSvg(frame,options.sectors,options.activeSector)+content+
     highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts)+(options.layerOrder?'':decorationSvg(frame,options))+insets);
 }
