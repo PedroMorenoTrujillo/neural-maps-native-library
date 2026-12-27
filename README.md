@@ -73,8 +73,19 @@ Las capas de puntos con cluster.enabled exponen memberIds, registros originales 
 
 Point layers with cluster.enabled expose memberIds, source records and a zoom-to-group control. Use allowOverlap: false for Core collision placement. Camera changes clear the selected group because grid identifiers may be reused. maxZoom defaults to 12. The component height input overrides automatic sizing between 232 and 420 points.
 
-## Scope · Alcance
+## Imágenes, líneas y localizador · Images, lines and locator
 
-Use small foreground layers. Accessible controls list each visible item. Dense virtualization, image symbols, path labels and device testing remain pending. The SVG export contains geometry only. No datasets are bundled.
+Pasa a `images` un `Map` cuya clave sea el mismo objeto de `preparePointImage` usado en el punto. El valor es un PNG local en formato `data:image/png;base64,…`. La vista Image utiliza el ancla y el giro de Core. El área de selección es rectangular, incluida la zona transparente. Si falta el recurso se mantiene la huella vectorial. Activa `lineLabels` para colocar texto nativo sobre el tramo visible más largo, con detección de colisiones. `overview` muestra la ventana actual sobre la misma proyección. Al ampliar un grupo, los miembros se separan durante 240 ms o inmediatamente con movimiento reducido.
 
-Usa capas pequeñas. Los controles accesibles enumeran los elementos visibles. Faltan virtualización de grandes volúmenes, imágenes, etiquetas sobre trazados y validación en dispositivos. La exportación SVG incluye solo geometría. El SDK no incorpora cartografía.
+Set `images` to a Map keyed by the exact `preparePointImage` resource used in the layer. Values are local PNG data URLs. Native Image follows Core's anchor and rotation. Picking uses the rectangle including transparent pixels. A missing resource leaves the vector footprint visible. Enable `lineLabels` for collision-aware native text aligned to the longest visible part of a line. Set `overview` for a linked viewport in the same projection. Expanding a group animates members for 240 ms unless reduced motion is enabled.
+
+```ts
+const model: NativeMapData = {
+  title: 'Transit', map, data: [], pointLayers: [stations], routeLayers: [lines],
+  images: new Map([[pin, pngDataUrl]]), lineLabels: true, overview: true,
+};
+```
+
+`exportSvg()` includes configured PNGs and line captions. With the standalone API use `renderMapSvg(frame, selection, model)`. Use modest foreground layers. Each visible item has an accessible control. Device tests remain pending. No geography is bundled.
+
+`exportSvg()` incluye imágenes y etiquetas de línea configuradas. En la API independiente usa `renderMapSvg(frame, selection, model)`. Utiliza capas pequeñas, cada elemento visible tiene su propio control accesible. Quedan pendientes las pruebas físicas. El SDK no incorpora cartografía.

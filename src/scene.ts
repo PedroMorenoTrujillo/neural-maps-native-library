@@ -1,3 +1,5 @@
+import {isPreparedPointImage} from '@neural-maps/core';
+import {isLocalPng, decorationSvg, type MapDecorations} from './decorations.js';
 import {
   hitTestArea, getAreaFeature, type PreparedAreaLayer,
   fitMapBounds, getClusterBounds, getMapRoute, hitTestRoute, type PreparedRouteLayer,
@@ -13,8 +15,10 @@ export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; lay
   | {kind: 'area'; layerId: string; id: string}
   | {kind: 'route'; layerId: string; id: string};
 
-export interface NativeMapData {
+export interface NativeMapData extends MapDecorations {
   projection?: NativeProjection;
+  /** Compact overview linked to the projected viewport. */
+  overview?: boolean;
   pointLayers?: readonly PreparedPointLayer[];
   routeLayers?: readonly PreparedRouteLayer[];
   areaLayers?: readonly PreparedAreaLayer[];
@@ -61,12 +65,7 @@ export function layout(data: NativeMapData, width: number, height: number, roll:
     regionNames: data.names, data: [...data.data],
     colorScale: data.scale ?? (data.data.length ? undefined : {missingColor:'#94b6c4'}),
   });
-  // Image footprints require a native image renderer. Avoid invisible hit targets.
-  if (result.status === 'ok' && result.value.pointLayers.some(layer => layer.hasImageSymbols)) {
-    return {status: 'invalid' as const, diagnostic: {
-      code: 'UNSUPPORTED_IMAGE', path: 'pointLayers', message: 'Image symbols require native image support.',
-    }};
-  }
+  // The vector footprint remains visible as the fallback while the native image loads.
   return result;
 }
 
@@ -133,14 +132,16 @@ function svg(frame: MapFrame, content: string) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.width} ${frame.height}">${content}</svg>`;
 }
 
-function markerPath(point: PlannedPoint, active: boolean) {
+function markerPath(point: PlannedPoint, active: boolean, images?: MapDecorations['images']) {
+  const image = isPreparedPointImage(point.symbol) && isLocalPng(images?.get(point.symbol));
+  if (image && !active) return '';
   const d = pointSymbolPath(point.symbol, point.radius, point.rotation);
   const stroke = active ? '#f59e0b' : point.stroke;
   const width = active ? 3 : point.strokeWidth;
-  return `<path transform="translate(${point.x},${point.y})" d="${d}" fill="${point.color}" fill-opacity="${point.opacity}" stroke="${stroke}" stroke-width="${width}" fill-rule="evenodd"/>`;
+  return `<path transform="translate(${point.x},${point.y})" d="${d}" fill="${image ? 'none' : point.color}" fill-opacity="${point.opacity}" stroke="${stroke}" stroke-width="${width}" fill-rule="evenodd"/>`;
 }
 
-function foreground(frame: MapFrame, target?: NativeMapTarget) {
+function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images']) {
   const parts: string[] = [];
   if (target?.kind === 'region') {
     const region = getMapFeature(frame, target.id);
@@ -173,14 +174,15 @@ function foreground(frame: MapFrame, target?: NativeMapTarget) {
       }
     }
     for (const point of layer.points) {
-      parts.push(markerPath(point, target?.kind === 'point' && target.layerId === layer.id && target.id === point.id));
+      const xy=positions?.get(JSON.stringify([layer.id,point.id]));
+      parts.push(markerPath(xy?{...point,...xy}:point, target?.kind === 'point' && target.layerId === layer.id && target.id === point.id, images));
     }
   }
   return parts.join('');
 }
 
-export function renderOverlay(frame: MapFrame, target?: NativeMapTarget) {
-  const content = foreground(frame, target);
+export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images']) {
+  const content = foreground(frame, target, positions, images);
   return content ? svg(frame, content) : '';
 }
 
@@ -204,7 +206,7 @@ export function renderBase(frame: MapFrame) {
   return svg(frame, polygons(frame, true));
 }
 
-export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget): string {
+export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: MapDecorations = {}): string {
   const target = typeof selected === 'string' ? {kind: 'region' as const, id: selected} : selected;
-  return svg(frame, polygons(frame) + foreground(frame, target));
+  return svg(frame, polygons(frame) + foreground(frame, target, undefined, options.images) + decorationSvg(frame, options));
 }

@@ -1,7 +1,8 @@
+import {clusterPositions, overviewBox, imageBoxes, lineLabels} from './decorations.js';
 import {
   Component, DestroyRef, computed, inject, input, linkedSignal, output, signal,
 } from '@angular/core';
-import {Pressable, Text, View, type LayoutEvent} from '@ng-native/components';
+import {Image, Pressable, Text, View, type LayoutEvent} from '@ng-native/components';
 import {NativeGesture} from '@ng-native/components/gestures';
 import {Accessibility} from '@ng-native/device';
 import {NgIcon} from '@ng-native/icons';
@@ -20,7 +21,7 @@ interface Level {
 
 @Component({
   selector: 'neu-native-map',
-  imports: [View, Text, Pressable, NativeGesture, NgIcon],
+  imports: [Image, View, Text, Pressable, NativeGesture, NgIcon],
   template: `
     <text class="title" accessibilityRole="header">{{level().data.title}}</text>
     <view class="plot" testID="map-plot" [style.height]="plotHeight()" (layout)="measure($event)"
@@ -34,11 +35,27 @@ interface Level {
             <ng-icon class="drawing" [svg]="baseSvg()"/>
           </view>
           @if (overlay(); as drawing) { <ng-icon class="drawing" [svg]="drawing"/> }
-          @for (group of groups(); track group) {
+          @for (item of images(); track item.key) {
+            <image class="layer" [testID]="'map-image-'+item.id" [src]="item.uri" resizeMode="stretch"
+              [style]="{left:item.x-item.width/2,top:item.y-item.height/2,width:item.width,height:item.height,
+                opacity:item.opacity,transform:'rotate('+item.rotation+'deg)'}"/>
+          }
+          @for (label of labels(); track label.id) {
+            <text class="line-caption" testID="map-line-label" [numberOfLines]="1" [allowFontScaling]="false"
+              [style]="{left:label.x-label.width/2,top:label.y-8,width:label.width,transform:'rotate('+label.rotation+'deg)'}">{{label.text}}</text>
+          }
+          @for (group of groups(); track group.key) {
             <text class="count" [style.left]="group.x-18" [style.top]="group.y-9"
               [allowFontScaling]="false">{{group.count}}</text>
           }
         </view>
+        @if (overview(); as mini) {
+          <view class="mini" pointerEvents="none" [style.width]="mini.width" [style.height]="mini.height"
+            [accessible]="true" [accessibilityLabel]="(en()?'Overview, zoom ':'Vista general, aumento ')+format(scene.camera.zoom)">
+            <ng-icon class="drawing" [svg]="baseSvg()"/>
+            <view class="window" testID="map-window" [style]="mini.box"/>
+          </view>
+        }
         @if (pendingRoll() !== undefined) {
           <text class="angle" testID="map-angle" pointerEvents="none">{{format(pendingRoll() ?? 0)}}°</text>
         }
@@ -74,6 +91,18 @@ interface Level {
             </pressable>
           </view>
           @if (membersOpen()) {
+            @if (item.memberIds.length > 12) {
+              <view class="row">
+                <pressable class="control" testID="members-prev" accessibilityRole="button"
+                  [disabled]="memberPage()===0" (press)="pageMembers(-1)">
+                  <text>{{en()?'Previous records':'Registros anteriores'}}</text>
+                </pressable>
+                <pressable class="control" testID="members-next" accessibilityRole="button"
+                  [disabled]="(memberPage()+1)*12>=item.memberIds.length" (press)="pageMembers(1)">
+                  <text>{{en()?'Next records':'Más registros'}}</text>
+                </pressable>
+              </view>
+            }
             @for (member of members(); track member.id) {
               <text [testID]="'map-member-'+member.id">{{member.name ?? member.id}} · {{member.value ?? '—'}}</text>
             }
@@ -165,7 +194,17 @@ interface Level {
           }
         }
         <view class="row">
-          @for (point of layer.points; track point.id) {
+          @if (layer.points.length > 24) {
+            <pressable class="control" [testID]="'points-prev-'+layer.id" accessibilityRole="button"
+              [disabled]="!pointPages().get(layer.id)" (press)="pagePoints(layer.id,-1,layer.points.length)">
+              <text>{{en()?'Previous markers':'Marcadores anteriores'}}</text>
+            </pressable>
+            <pressable class="control" [testID]="'points-next-'+layer.id" accessibilityRole="button"
+              [disabled]="((pointPages().get(layer.id)??0)+1)*24>=layer.points.length" (press)="pagePoints(layer.id,1,layer.points.length)">
+              <text>{{en()?'Next markers':'Más marcadores'}}</text>
+            </pressable>
+          }
+          @for (point of layer.points.slice((pointPages().get(layer.id)??0)*24,((pointPages().get(layer.id)??0)+1)*24); track point.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-point-'+layer.id+'-'+point.id"
               [accessibilityState]="{selected: active('point',layer.id,point.id)}"
               (press)="choose({kind:'point', layerId:layer.id, id:point.id})">
@@ -203,6 +242,9 @@ interface Level {
     text { font-size: 15px; color: #16344a; }
     .title { font-size: 23px; font-weight: 700; }
     .label { flex-shrink: 1; }
+    .mini { position: absolute; right: 8px; bottom: 8px; background-color: #ffffff; overflow: hidden; }
+    .window { position: absolute; border-color: #ae3612; border-width: 2px; }
+    .line-caption { position: absolute; height: 16px; line-height: 16px; font-size: 11px; text-align: center; background-color: #ffffff; border-radius: 4px; }
     .count { position: absolute; width: 36px; height: 18px; text-align: center; line-height: 18px; font-size: 12px; color: #ffffff; font-weight: 700; }
     .plot { width: 100%; overflow: hidden; background-color: #e6f4f7; border-radius: 16px; }
     .angle { position: absolute; left: 12px; top: 12px; background-color: #ffffff; padding: 8px; border-radius: 8px; }
@@ -264,9 +306,23 @@ export class NativeMap {
     const result = this.base();
     return result?.status === 'ok' ? renderBase(result.value) : '';
   });
+  protected readonly overview = computed(() => {
+    const frame=this.frame();
+    if (!frame || !this.source().overview) return undefined;
+    const width=Math.min(144,frame.width*0.32);
+    return {width,height:width*frame.height/frame.width,box:overviewBox(frame,width)};
+  });
+  private readonly motion = linkedSignal<{origin:MapFrame;t:number}|undefined>(() => {
+    this.source();
+    return undefined;
+  });
+  private readonly positions = computed(() => {
+    const frame=this.frame(), motion=this.motion();
+    return frame && motion ? clusterPositions(motion.origin,frame,motion.t) : undefined;
+  });
   protected readonly overlay = computed(() => {
     const frame = this.frame();
-    return frame ? renderOverlay(frame, this.preview()) : '';
+    return frame ? renderOverlay(frame, this.preview(), this.positions(), this.source().images) : '';
   });
   private readonly available = computed(() => {
     const result = this.base();
@@ -281,8 +337,17 @@ export class NativeMap {
     this.page.update(page => Math.max(0, Math.min(this.pageCount()-1, page+delta)));
   }
 
+  protected readonly images = computed(() => {
+    const frame = this.frame();
+    return frame ? imageBoxes(frame,this.source().images) : [];
+  });
+  protected readonly labels = computed(() => {
+    const frame = this.frame();
+    return frame && this.source().lineLabels ? lineLabels(frame) : [];
+  });
   protected readonly groups = computed(() =>
-    this.frame()?.pointLayers.flatMap(layer => layer.points.filter(point => point.count > 1 && point.clusterLabel !== false)) ?? []);
+    this.frame()?.pointLayers.flatMap(layer => layer.points.filter(point => point.count > 1 && point.clusterLabel !== false)
+      .map(p=>({...p,key:JSON.stringify([layer.id,p.id]),...this.positions()?.get(JSON.stringify([layer.id,p.id]))}))) ?? []);
   protected groupName(count: number) {
     return this.en() ? count+' points' : count+' puntos';
   }
@@ -311,12 +376,23 @@ export class NativeMap {
 
   protected readonly membersOpen = linkedSignal(() => { this.level().view.selected; return false; });
   protected toggleMembers() { this.membersOpen.update(value => !value); }
+  protected readonly pointPages = linkedSignal(() => { this.frame(); return new Map<string,number>(); });
+  protected pagePoints(id:string, step:number, total:number) {
+    this.pointPages.update(pages=>new Map(pages).set(id,
+      Math.max(0,Math.min((pages.get(id)??0)+step,Math.ceil(total/24)-1))));
+  }
+  protected readonly memberPage = linkedSignal(() => { this.selection(); return 0; });
+  protected pageMembers(step: number) {
+    const count = this.selection()?.memberIds?.length ?? 0;
+    this.memberPage.update(i=>Math.max(0,Math.min(i+step,Math.ceil(count/12)-1)));
+  }
   protected readonly members = computed(() => {
     const selected = this.selection();
     if (selected?.kind !== 'point' || !selected.memberIds) return [];
     const layer = this.source().pointLayers?.find(p => p.id === selected.layerId);
     if (!layer) return [];
-    return selected.memberIds.flatMap(id => getPreparedPoint(layer,id) ?? []);
+    const start = this.memberPage()*12;
+    return selected.memberIds.slice(start,start+12).flatMap(id => getPreparedPoint(layer,id) ?? []);
   });
 
   protected expand() {
@@ -324,8 +400,7 @@ export class NativeMap {
     if (!frame || selected?.kind !== 'point' || !selected.memberIds) return;
     const camera = clusterCamera(frame, selected.layerId, selected.id);
     if (!camera) return;
-    this.stop();
-    this.update({camera});
+    this.moveCamera(frame.camera, camera, frame);
   }
 
   protected active(kind: 'point' | 'route' | 'area', layer: string, id: string) {
@@ -363,13 +438,14 @@ export class NativeMap {
 
   exportSvg(): string {
     const frame = this.frame();
-    return frame ? renderMapSvg(frame, this.selection()) : '';
+    return frame ? renderMapSvg(frame, this.selection(), this.source()) : '';
   }
 
   protected measure(event: LayoutEvent) {
     const {width, height} = event.nativeEvent.layout;
     const previous = this.size();
     if (!(width > 0 && height > 0) || (previous?.width === width && previous.height === height)) return;
+    this.stop();
     if (previous && this.selection()?.memberIds) this.choose();
     this.size.set({width, height});
   }
@@ -391,6 +467,7 @@ export class NativeMap {
   }
 
   protected choose(target?: NativeMapTarget) {
+    this.stop();
     this.hover.set(undefined);
     this.update({selected: target});
     this.selected.emit(this.selection());
@@ -430,19 +507,24 @@ export class NativeMap {
   private stop() {
     if (this.animation !== undefined) cancelAnimationFrame(this.animation);
     this.animation = undefined;
+    this.motion.set(undefined);
   }
 
   magnify(factor: number) {
     const frame = this.frame();
     if (!frame || !Number.isFinite(factor) || factor <= 0) return;
+    this.moveCamera(frame.camera, zoom(frame, factor));
+  }
+
+  private moveCamera(from: MapCamera, to: MapCamera, origin?: MapFrame) {
     this.stop();
-    const to = zoom(frame, factor), from = frame.camera;
-    if (to.zoom === from.zoom) return;
-    if (this.accessibility.reduceMotion()) return this.update({camera: to});
+    if (to.zoom === from.zoom && to.panX === from.panX && to.panY === from.panY) return;
+    if (this.accessibility.reduceMotion() || typeof requestAnimationFrame !== 'function') return this.update({camera: to});
     const start = performance.now(), source = this.source();
     const tick = () => {
       if (source !== this.source()) return;
-      const t = Math.min(1, (performance.now() - start) / 180);
+      const t = this.accessibility.reduceMotion() ? 1 : Math.min(1, (performance.now() - start) / (origin ? 240 : 180));
+      if (origin) this.motion.set(t<1 ? {origin,t} : undefined);
       const mix = (a: number, b: number) => a + (b - a) * t;
       this.update({camera: {zoom: mix(from.zoom, to.zoom), panX: mix(from.panX, to.panX), panY: mix(from.panY, to.panY)}});
       this.animation = t < 1 ? requestAnimationFrame(tick) : undefined;
@@ -456,11 +538,14 @@ export class NativeMap {
   protected readonly gestures = computed(() => Gesture.Simultaneous(
     Gesture.Tap().maxDistance(8).runOnJS(true).onEnd((event, success) => {
       const frame = this.frame();
-      if (frame && success) this.choose(targetAt(frame, event));
+      if (frame && success) {
+        if (this.motion()) {this.stop(); return;}
+        this.choose(targetAt(frame, event));
+      }
     }),
     Gesture.Hover().runOnJS(true).onUpdate(event => {
       const frame = this.frame();
-      if (frame) this.hover.set(targetAt(frame, event));
+      if (frame && !this.motion()) this.hover.set(targetAt(frame, event));
     }).onFinalize(() => this.hover.set(undefined)),
     Gesture.Pan().enabled(this.canPan()).maxPointers(1).minDistance(8).runOnJS(true)
       .onStart(() => { this.stop(); this.pan = this.frame()?.camera; })
@@ -478,7 +563,7 @@ export class NativeMap {
         }
       }).onFinalize(() => { this.pinch = undefined; this.pinchZoom.set(undefined); }),
     Gesture.Rotation().runOnJS(true)
-      .onStart(() => { this.angle = this.roll(); })
+      .onStart(() => { this.stop(); this.angle = this.roll(); })
       .onUpdate(event => this.updateRoll(event.rotation))
       .onFinalize((event, success) => {
         if (success && this.pendingRoll() !== undefined) {

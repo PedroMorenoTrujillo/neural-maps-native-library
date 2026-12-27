@@ -1,3 +1,5 @@
+import {clusterPositions, imageBoxes, lineLabels, overviewBox} from '../dist/decorations.js';
+import {preparePointImage} from '@neural-maps/core';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prepareGeoHeatmapLayer, prepareRouteLayer, prepareFlowLayer, preparePointSymbol, preparePointLayer, getMapFeature, lonLatToPixel, prepareMap} from '@neural-maps/core';
@@ -168,4 +170,49 @@ test('shared axes and cell contours follow the camera before polygon picking',()
 test('returning to normal zoom also recenters the map for page scrolling',()=>{
   const moved=ok(viewport({status:'ok',value:frame},{zoom:2,panX:45,panY:-52}));
   assert.deepEqual(zoom(moved,0.2,{x:10,y:15}),{zoom:1,panX:0,panY:0});
+});
+
+test('a rotated bottom anchor respects the Core image footprint and ignores foreign URIs',()=>{
+  const pin=ok(preparePointImage({width:12,height:16,anchor:[.5,1]}));
+  const pins=ok(preparePointLayer([{id:'one',coordinate:[4,0],symbol:pin,rotation:90}],{radius:20,id:'pins'}));
+  const scene=ok(layout({...data,pointLayers:[pins]},320,240,0));
+  const uri='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const images=new Map([[pin,uri]]);
+  const [box]=imageBoxes(scene,images);
+  const marker=scene.pointLayers[0].points[0];
+  assert.ok(Math.abs(box.x-marker.x-box.height/2)<1e-6);
+  assert.equal(targetAt(scene,box).id,'one');
+  assert.ok(renderMapSvg(scene,undefined,{images}).includes(uri));
+  for(const bad of ['https://example.org/bad.png',uri+'" onload="bad']) {
+    images.set(pin,bad);
+    assert.deepEqual(imageBoxes(scene,images),[]);
+    assert.doesNotMatch(renderMapSvg(scene,undefined,{images}),/<image/);
+  }
+});
+
+test('line labels use the projected tangent, escape XML and hide duplicates',()=>{
+  const routes=ok(prepareRouteLayer(['a','b'].map(id=>({id,name:'<Pass> & East',coordinates:[[7,2],[1,-1],[-6,-2]]})),{id:'lines'}));
+  const scene=ok(layout({...data,routeLayers:[routes]},480,320,0));
+  const labels=lineLabels(scene);
+  assert.equal(labels.length,1);
+  assert.ok(Math.abs(labels[0].rotation)<90);
+  assert.equal(targetAt(scene,labels[0]).kind,'route');
+  assert.match(renderMapSvg(scene,undefined,{lineLabels:true}),/&lt;Pass&gt; &amp; East/);
+  assert.doesNotMatch(renderMapSvg(scene),/<text/);
+});
+
+test('split interpolation tracks original members, not recycled grid IDs',()=>{
+  const make=(points,scale)=>({pointLayers:[{id:'stations',points}],viewTransform:{scale,offsetX:-10,offsetY:0}});
+  const origin=make([{id:'cell',count:2,memberIds:['a','b'],x:30,y:40}],1);
+  const frame=make([{id:'cell',count:1,memberIds:['c'],x:100,y:160},
+                    {id:'a',count:1,memberIds:['a'],x:90,y:100}],2);
+  const positions=clusterPositions(origin,frame,.5);
+  assert.equal(positions.size,1);
+  assert.deepEqual(positions.get('["stations","a"]'),{x:80,y:90});
+});
+
+test('locator follows a displaced zoom and remains within the base',()=>{
+  const scene=ok(viewport({status:'ok',value:frame},{zoom:2,panX:36,panY:0}));
+  assert.deepEqual(overviewBox(scene,120),{left:24,top:20,width:60,height:40});
+  assert.deepEqual(overviewBox(frame,120),{left:0,top:0,width:120,height:80});
 });
