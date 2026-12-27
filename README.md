@@ -2,6 +2,12 @@
 
 Angular Native · MIT · development preview
 
+## Importaciones en componentes · Component imports
+
+**ES**. En un archivo con `@Component`, importa las funciones de preparación de `@neural-maps/native/core`. Metro puede resolver los componentes transformados con la condición `require`. Esta entrada expone las mismas funciones ESM de Core 1.0.1 mediante una condición `default`. El código ESM independiente puede seguir importando de `@neural-maps/core`.
+
+**EN**. In a file containing `@Component`, import preparation functions from `@neural-maps/native/core`. Metro may resolve transformed components under the `require` condition. This entry exposes the same Core 1.0.1 ESM functions through a `default` condition. Standalone ESM modules can still import from `@neural-maps/core`.
+
 ## Español
 
 Mapas de polígonos, puntos y burbujas para Angular Native 0.34.1, Expo 58.1.2 y React Native 0.88.2. Usa la proyección, cámara y selección geométrica de @neural-maps/core 1.0.1. NgIcon dibuja trazados SVG nativos. No hay WebView.
@@ -35,7 +41,7 @@ En NativeMapData, projection admite equalEarth, mercator, miller y equirectangul
 NativeMapData.projection accepts equalEarth, mercator, miller and equirectangular (default). Use Core's preparePointLayer or prepareRegionBubbleLayer and check status before supplying pointLayers. For regional bubbles use result.value.layer. Configure scale.classes to toggle ranges in the legend. Core drives both legend computation and class visibility. Region buttons are paged in groups of eight.
 
 ```ts
-import {preparePointLayer, type PreparedMap} from '@neural-maps/core';
+import {preparePointLayer, type PreparedMap} from '@neural-maps/native/core';
 import type {NativeMapData} from '@neural-maps/native';
 
 function cities(map: PreparedMap): NativeMapData {
@@ -57,7 +63,7 @@ targetAt(frame, {x,y}) returns a region, area, route or point keyed by layerId a
 - **EN**. Pass validated Core layers via routeLayers and areaLayers. prepareRouteLayer preserves antimeridian splits. prepareFlowLayer provides curves, arrows and ribbons. Use prepareGeoHeatmapLayer for cells. sharedScale binds regions and areas to one Core color axis. Picking checks points, routes, areas, then regions. Selection includes kind, id and layerId for layered items.
 
 ```ts
-import {prepareRouteLayer, type PreparedMap} from '@neural-maps/core';
+import {prepareRouteLayer, type PreparedMap} from '@neural-maps/native/core';
 import type {NativeMapData} from '@neural-maps/native';
 
 function crossings(map: PreparedMap): NativeMapData {
