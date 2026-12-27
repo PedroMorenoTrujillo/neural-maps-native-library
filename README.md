@@ -234,3 +234,51 @@ off()
 import {captureRef} from 'react-native-view-shot'
 const uri = await map.exportPng(tag => captureRef(tag, {format: 'png', result: 'base64'}))
 ```
+
+## Leyendas paginadas · Paged legends
+
+```ts
+import type {ColorLegendOptions, NativeMap} from '@neural-maps/native'
+
+const rules: ColorLegendOptions = {
+  regions: {title: 'Coverage', pageSize: 4, classToggle: 'automatic'},
+  layers: {ports: {orientation: 'vertical', tickValues: [0, 10, 20]}},
+  axes: {combined: {pageSize: 2, classToggle: 'controlled'}}
+}
+
+function nextPage(map: NativeMap) {
+  const panel = map.getColorLegendPages().find(item => item.pageCount > 1)
+  if (panel) return map.setColorLegendPage(panel.id, (panel.page + 1) % panel.pageCount)
+}
+```
+
+**ES**. Pasa las reglas en `data.colorLegend` o usa `[colorLegend]="rules"` para cambiar la presentación raíz sin reiniciar la cámara, la página ni los filtros. Los índices empiezan en cero. `page` da la página inicial y `pageSize` acepta de 1 a 100 clases. Las clases conservan su índice global. Las escalas continuas usan marcas, sin paginación. Configura `tickCount` o `tickValues`, `formatValue`, `showMissing` y `missingLabel`. Usa `false` para ocultar una leyenda. El componente emite `eventError` si la configuración de una familia de leyendas es inválida y omite esa familia. El mapa sigue disponible.
+
+Consulta `getColorLegendPages()` para obtener los identificadores de Web o usa `regions` para la escala regional independiente. Los ejes de Core en `data.colorAxes` agrupan regiones y capas. Tienen prioridad sobre el atajo `sharedScale`. Una petición de página inexistente devuelve un resultado inválido. El evento `colorLegendPageChange` y la suscripción `legendPage` se emiten solo cuando cambia la página. Las instantáneas incluyen páginas y máscaras. `exportColorLegendSvg()` contiene la página activa de cada escala.
+
+La interacción de clases puede desactivarse, ejecutarse automáticamente o delegarse. Las clases regionales mantienen la interacción automática por defecto y el resto requiere activación explícita. En modo `controlled`, acepta una propuesta de `colorClassVisibilityChange` con `setColorClassVisibility(change.legendId, change.classIndex, change.visible)` únicamente si `change.applied` es falso. `hiddenClasses` incluye la propuesta para todos los miembros del eje.
+
+**EN**. Set `data.colorLegend` or bind `[colorLegend]="rules"` to change presentation without resetting the root view. Pages are zero-based. `page` specifies the initial page and `pageSize` accepts 1–100 classes. Class indices stay absolute. Continuous scales use ticks. Use `tickCount` or `tickValues`, `formatValue`, `showMissing` and `missingLabel`. Pass `false` to hide a key. Invalid rules report through `eventError` and omit the affected legend family while retaining the map.
+
+Read Web-compatible IDs from `getColorLegendPages()`. The `regions` alias addresses the independent regional key. Core axes in `data.colorAxes` take precedence over `sharedScale`. Invalid pages return an invalid result. `colorLegendPageChange` and `legendPage` fire only for changes. Session snapshots retain pages and class masks. The standalone SVG includes each current page. Regional classes default to automatic interaction. Other classes opt in. In controlled mode inspect `change.applied` before accepting a `colorClassVisibilityChange` proposal with `setColorClassVisibility(change.legendId, change.classIndex, change.visible)`. The proposed masks in `hiddenClasses` cover all axis members.
+
+**ES / EN**. `data.bubbleLegend` admite orientación, títulos, marcas, formato y reglas por capa. Core calcula los radios a partir de las dimensiones medidas. / Bubble legends support orientation, titles, ticks, formatting and per-layer rules. Core calculates radii from the measured view. `data.formatValue` personaliza los valores de datos y conserva el formato de la cámara. / This formatter applies to data values independently of camera readouts.
+
+## Capas SVG · SVG extensions
+
+```ts
+const remove = map.registerExportLayer('scale-note', (frame, ns) => ({
+  status: 'ok',
+  value: `<text id="${ns}-zoom" x="8" y="18">Zoom ${frame.camera.zoom}</text>`
+}), {position: 'foreground', viewId: 'main'})
+try {
+  const document = map.exportSvg()
+  // Pass the document to the host application.
+} finally {
+  remove()
+}
+```
+
+**ES**. Registra únicamente funciones de confianza. Devuelven fragmentos SVG pasivos y autocontenidos con identificadores que empiezan por el espacio de nombres recibido seguido de un guion. Escapa los textos externos. Las fases de vista `geometry`, `screen` y `foreground` usan píxeles locales de la vista. Para un recuadro, consulta `frame.insets` por su identificador. `overlay` se coloca al final del documento. Para intercalar geometría usa `target` de Core y `placement` (`before` o `after`). `replaceAreaLayer` solo sustituye un área si se produjo contenido. La función de baja es idempotente. Una extensión fallida, recursiva o que cambia el mapa cancela el SVG. Los fragmentos no se montan en la interfaz ni se incluyen en capturas PNG.
+
+**EN**. Register trusted callbacks only. Supply self-contained passive SVG primitives. Prefix IDs with the assigned namespace and a hyphen. Escape external text. View phases `geometry`, `screen` and `foreground` use local pixel coordinates. Read the inset frame from `frame.insets` by ID. The default `overlay` follows all views. Use a Core `target` with `placement` (`before` or `after`) for geometry slots. `replaceAreaLayer` replaces its area only for nonempty output. Removal is idempotent. Missing targets are skipped. Failed callbacks, recursive export or changes during export abort the document. These fragments are SVG-only and do not enter the native tree or PNG. Limits are 128 registrations, 256 characters per registration ID, 64 levels of nesting and 32 million characters across fragments. Scripts, linked resources, stylesheets and arbitrary HTML are unsupported.

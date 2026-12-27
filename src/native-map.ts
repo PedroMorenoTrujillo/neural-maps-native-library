@@ -1,3 +1,5 @@
+import {ExportRegistry} from './export-layers.js';
+import {bubblePanels,colorPanels,panelById,legendMembers,type ColorLegendPage,type ColorLegendPanel,type ColorLegendRow} from './legends.js';
 import {annotationsJson,capturePng,legendSvg,type NativePngCapture} from './exports.js';
 import {NgTemplateOutlet} from '@angular/common';
 import {HostEngine} from '@ng-native/fabric';
@@ -15,9 +17,9 @@ import {NativeGesture} from '@ng-native/components/gestures';
 import {Accessibility} from '@ng-native/device';
 import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
-import {cameraForView, fitMapBounds, type FitBoundsOptions, type Bounds, type MapResult, type Position, fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
+import {cameraForView, fitMapBounds, type FitBoundsOptions, type Bounds, type MapResult, type Position, fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
-  allows, clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, orderedLayers, targetAt, viewport, zoom,
+  allows, clusterCamera, describe, home, layout, renderGlobe, renderBase, renderMapSvg, renderOverlay, orderedLayers, targetAt, viewport, zoom,
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
@@ -237,60 +239,63 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
         <pressable class="control" testID="map-back" accessibilityRole="button"
           (press)="back()"><text>{{en() ? 'Back' : 'Volver'}}</text></pressable>
       }
-      @if (source().showLegend!==false && scale(); as colors) {
-        <view class="row" testID="map-legend">
-          @for (entry of colors.classes; track entry.index) {
-            <pressable class="key" accessibilityRole="button" [testID]="'map-class-'+entry.index"
-              [accessibilityState]="{selected: !hidden().includes(entry.index)}"
-              [style.opacity]="hidden().includes(entry.index) ? 0.55 : 1" (press)="toggleClass(entry.index)">
-              <view class="swatch" [style.backgroundColor]="entry.color"/>
-              <text>{{entry.name ?? ((entry.from ?? '…')+' – '+(entry.to ?? '…'))}}</text>
-            </pressable>
-          }
-          @for (tick of colors.ticks; track tick.offset) {
-            <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+format(tick.value)"><view class="swatch" [style.backgroundColor]="tick.color"/><text>{{format(tick.value)}}</text></view>
-          }
-          @if (hasMissing()) {
-            <view class="tick"><view class="swatch" [style.backgroundColor]="colors.missingColor"/>
-              <text>{{en() ? 'No data' : 'Sin datos'}}</text></view>
-          }
-        </view>
-      }
-      @for (layer of scene.tileLayers; track layer.id) {
-        <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
-        @if (source().showLegend!==false && tileScales().get(layer.id); as legend) {
-          <view class="row" [testID]="'map-scale-'+layer.id">
-            @for (entry of legend.classes; track entry.index) {
-              <view class="tick"><view class="swatch" [style.backgroundColor]="entry.color"/>
-                <text>{{entry.name ?? ((entry.from ?? '…')+' – '+(entry.to ?? '…'))}}</text>
+      @for(panel of panels();track panel.id) {
+        @if (panel.title && (panel.pageCount>1 || panel.context.kind!=='map' || panel.title!==source().title)) {
+          <text class="subtitle" accessibilityRole="header">{{panel.title}}</text>
+        }
+        <view class="row" [testID]="panel.testId" [style.flexDirection]="panel.vertical?'column':'row'">
+          @for (row of panel.rows;track $index) {
+            @if (row.index!==undefined && panel.mode!=='disabled') {
+              <pressable class="key" accessibilityRole="button"
+                [testID]="'map-class-'+(panel.key==='regions'?'':panel.key+'-')+row.index"
+                [accessibilityLabel]="panel.title+', '+row.text" [accessibilityState]="{selected:!row.hidden}"
+                [style.opacity]="row.hidden ? 0.55 : 1" (press)="toggleClass(panel,row)">
+                <view class="swatch" [style.backgroundColor]="row.color"/>
+                <text class="label">{{row.text}}</text>
+              </pressable>
+            } @else {
+              <view class="tick" [accessible]="true" [style.opacity]="row.hidden ? 0.55 : 1"
+                [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+row.text">
+                <view class="swatch" [style.backgroundColor]="row.color"/>
+                <text class="label">{{row.text}}</text>
               </view>
             }
-            @for (tick of legend.ticks; track tick.offset) {
-              <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+format(tick.value)"><view class="swatch" [style.backgroundColor]="tick.color"/><text>{{format(tick.value)}}</text></view>
+          }
+        </view>
+        @if (panel.pageCount>1) {
+          <view class="row">
+            @for (step of steps;track step) {
+              @if (step===1) {
+                <text class="tick" [testID]="'map-page-'+panel.key"
+                  [accessibilityLabel]="pageLabel(panel)" accessibilityLiveRegion="polite">{{pageLabel(panel)}}</text>
+              }
+              <pressable class="control" accessibilityRole="button"
+                [testID]="(step===1?'map-legend-next-':'map-legend-prev-')+panel.key"
+                [accessibilityLabel]="pageAction(step)+', '+panel.title"
+                [accessibilityState]="{disabled:panel.page+step<0 || panel.page+step>=panel.pageCount}"
+                [disabled]="panel.page+step<0 || panel.page+step>=panel.pageCount"
+                (press)="setColorLegendPage(panel.id,panel.page+step)">
+                <text>{{pageAction(step)}}</text>
+              </pressable>
             }
           </view>
         }
+      }
+      @for (layer of scene.tileLayers; track layer.id) {
+        <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
         <view class="row">
           @for (tile of layer.points; track tile.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-tile-'+layer.id+'-'+tile.id"
               [accessibilityState]="{selected:active('tile',layer.id,tile.id),disabled:!tile.interactive || !selectable('tile',layer.id)}"
               [disabled]="!tile.interactive || !selectable('tile',layer.id)" (press)="choose({kind:'tile',layerId:layer.id,id:tile.id})">
               <view class="swatch" [style.backgroundColor]="tile.color"/>
-              <text class="label">{{tile.name}} · {{tile.value!=null ? format(tile.value) : en()?'No data':'Sin datos'}}</text>
+              <text class="label">{{tile.name}} · {{tile.value!=null ? formatData(tile.value) : en()?'No data':'Sin datos'}}</text>
             </pressable>
           }
         </view>
       }
       @for (layer of scene.areaLayers; track layer.id) {
         <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
-        @if (source().showLegend!==false && areaScales().get(layer.id); as areaScale) {
-          <view class="row" [testID]="'map-scale-'+layer.id">
-            @for (tick of areaScale.ticks; track tick.offset) {
-              <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+format(tick.value)"><view class="swatch" [style.backgroundColor]="tick.color"/>
-                <text>{{format(tick.value)}}</text></view>
-            }
-          </view>
-        }
         <view class="row">
           @if (layer.features.length > 12) {
             <pressable class="control" accessibilityRole="button" [testID]="'areas-prev-'+layer.id"
@@ -308,7 +313,7 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
               [accessibilityState]="{selected:active('area',layer.id,area.id)}"
               [disabled]="!selectable('area',layer.id)" (press)="choose({kind:'area',layerId:layer.id,id:area.id})">
               <view class="swatch" [style.backgroundColor]="area.color"/>
-              <text class="label">{{area.name}}{{area.value != null ? ' · '+format(area.value) : ''}}</text>
+              <text class="label">{{area.name}}{{area.value != null ? ' · '+formatData(area.value) : ''}}</text>
             </pressable>
           }
         </view>
@@ -319,10 +324,10 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
           @for (route of layer.routes; track route.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-route-'+layer.id+'-'+route.id"
               [accessibilityState]="{selected:active('route',layer.id,route.id)}"
-              [accessibilityLabel]="layer.name+' · '+route.name+(route.value!=null ? ' · '+format(route.value) : '')"
+              [accessibilityLabel]="layer.name+' · '+route.name+(route.value!=null ? ' · '+formatData(route.value) : '')"
               [disabled]="!selectable('route',layer.id)" (press)="choose({kind:'route',layerId:layer.id,id:route.id})">
               <view class="swatch" [style.backgroundColor]="route.color"/>
-              <text class="label">{{route.name}}{{route.value != null ? ' · '+format(route.value) : ''}}</text>
+              <text class="label">{{route.name}}{{route.value != null ? ' · '+formatData(route.value) : ''}}</text>
             </pressable>
           }
         </view>
@@ -330,25 +335,16 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
       @for (layer of scene.pointLayers; track layer.id) {
         <text class="subtitle">{{layer.name}} · {{layer.visibleCount}} / {{layer.totalCount}}</text>
         @if (source().showLegend!==false && references().get(layer.id); as reference) {
-          <view class="row" [testID]="'map-size-'+layer.id">
+          @if(reference.title!==layer.name) { <text class="subtitle" accessibilityRole="header">{{reference.title}}</text> }
+          <view class="row" [testID]="'map-size-'+layer.id" [style.flexDirection]="reference.vertical?'column':'row'">
             @for (tick of reference.sizes; track tick.value) {
-              <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Size key, ':'Escala de tamaños, ')+format(tick.value)">
+              <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Size key, ':'Escala de tamaños, ')+tick.text">
                 <view [style.width]="tick.radius*2" [style.height]="tick.radius*2"
                   [style.borderRadius]="tick.radius" [style.backgroundColor]="tick.color"/>
-                <text>{{format(tick.value)}}</text>
+                <text>{{tick.text}}</text>
               </view>
             }
           </view>
-          @if (reference.colors.length) {
-            <view class="row" [testID]="'map-colors-'+layer.id">
-              @for (tick of reference.colors; track tick.offset) {
-                <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+format(tick.value)">
-                  <view class="swatch" [style.backgroundColor]="tick.color"/>
-                  <text>{{format(tick.value)}}</text>
-                </view>
-              }
-            </view>
-          }
         }
         <view class="row">
           @if (layer.points.length > 24) {
@@ -365,10 +361,10 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
             <pressable class="key" accessibilityRole="button" [testID]="'map-point-'+layer.id+'-'+point.id"
               [accessibilityState]="{selected: active('point',layer.id,point.id)}"
               [accessibilityLabel]="layer.name+' · '+(point.count>1 ? groupName(point.count) : point.name)
-                +(point.value!=null ? ' · '+format(point.value) : '')+(point.colorValue!=null ? ' · '+format(point.colorValue) : '')"
+                +(point.value!=null ? ' · '+formatData(point.value) : '')+(point.colorValue!=null ? ' · '+formatData(point.colorValue) : '')"
               [disabled]="!selectable('point',layer.id)" (press)="choose({kind:'point', layerId:layer.id, id:point.id})">
               <view class="swatch" [style.backgroundColor]="point.color"/>
-              <text class="label">{{point.count>1 ? groupName(point.count) : point.name}}{{point.value != null ? ' · '+format(point.value) : ''}}{{point.colorValue != null ? ' · '+format(point.colorValue) : ''}}</text>
+              <text class="label">{{point.count>1 ? groupName(point.count) : point.name}}{{point.value != null ? ' · '+formatData(point.value) : ''}}{{point.colorValue != null ? ' · '+formatData(point.colorValue) : ''}}</text>
             </pressable>
           }
         </view>
@@ -450,6 +446,7 @@ export class NativeMap {
   readonly controlledCamera = input<MapCamera>(undefined,{alias:'camera'});
   readonly selectedTarget = input<NativeMapTarget | null>();
   readonly layerVisibilityChange = output<readonly string[]>();
+  readonly colorLegendPageChange = output<ColorLegendPage>();
   readonly colorClassVisibilityChange = output<ClassVisibility>();
   readonly eventError = output<unknown>();
   private readonly events = new NativeEvents();
@@ -504,6 +501,7 @@ export class NativeMap {
   protected readonly hidden = computed(() => this.level().view.hidden);
   private readonly atRoot = computed(() => !this.level().path.length);
   private readonly hiddenLayers = computed(() => this.level().view.hiddenLayers);
+  private readonly layerMasks=computed(()=>this.level().view.layerMasks);
   private readonly model = computed(() => {
     const source=this.source();
     const rows=this.atRoot() ? this.regionData() : undefined;
@@ -512,18 +510,17 @@ export class NativeMap {
     const points=this.atRoot() ? this.pointLayers() : undefined;
     const globeCenter=this.center();
     const hiddenLayers=this.hiddenLayers();
-    if (!rows && !routes && !points && !globeCenter && !areas && hiddenLayers===source.hiddenLayers) return source;
-    return {...source,globeCenter,hiddenLayers,data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
+    if (!rows && !routes && !points && !globeCenter && !areas && hiddenLayers===source.hiddenLayers && this.layerMasks()===source.hiddenColorClasses?.layers) return source;
+    return {...source,globeCenter,hiddenLayers,hiddenColorClasses:{...source.hiddenColorClasses,layers:this.layerMasks()},data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
       pointLayers:points ?? source.pointLayers,areaLayers:areas??source.areaLayers};
   });
-  protected readonly scale = computed(() => legend(this.model()));
   protected readonly credits = computed(() => {
     const data=this.model();
     return [...new Set([data.map.source.attribution,...(data.raster?[data.raster.layer.source.attribution]:[]),...(data.tileLayers??[]).map(l=>l.source.attribution),...(data.areaLayers??[]).map(l=>l.map.source.attribution)])];
   });
   protected regionText(id:string,name:string,value:number|null,accessible=false) {
     return this.source().formatRegion?.(id,name,value) ??
-      (name+(value!=null ? ' · '+this.format(value) : accessible ? (this.en()?' · No data':' · Sin datos') : ''));
+      (name+(value!=null ? ' · '+this.formatData(value) : accessible ? (this.en()?' · No data':' · Sin datos') : ''));
   }
   private readonly tooltipHidden=linkedSignal(()=>{this.preview();return false;});
   hideTooltip() { this.tooltipHidden.set(true); }
@@ -538,9 +535,19 @@ export class NativeMap {
     if (custom!==undefined) return custom;
     if (item.kind==='region') return this.regionText(item.id,item.name,item.value);
     return (item.memberIds ? this.groupName(item.memberIds.length) : item.name)
-      +(item.value!=null ? ' · '+this.format(item.value) : '')
-      +(item.colorValue!=null ? ' · '+this.format(item.colorValue) : '');
+      +(item.value!=null ? ' · '+this.formatData(item.value) : '')
+      +(item.colorValue!=null ? ' · '+this.formatData(item.colorValue) : '');
   }
+  protected readonly formatData = (n:number) => {
+    const format=this.source().formatValue;
+    if(format) {
+      try {
+        const value=format(n);
+        if(typeof value==='string' && value.length<=1024)return value;
+      } catch { /* A consumer formatter cannot take the map down. */ }
+    }
+    return this.format(n);
+  };
   protected readonly format = (n: number) => Number(n.toFixed(2)).toLocaleString(this.en() ? 'en' : 'es');
   private readonly base = computed(() => {
     const size = this.size();
@@ -698,7 +705,14 @@ export class NativeMap {
       transform: 'scale(' + (scale / backing) + ')',
     };
   });
+  private readonly singleGlobe=computed(()=>{
+    if(!this.globe()||this.source().layerOrder||this.source().surface||this.source().paint?.texture||
+       this.pinchZoom()!==undefined||this.animationScale()!==undefined)return false;
+    const transform=this.frame()?.viewTransform;
+    return transform?.scale===1 && transform.offsetX===0 && transform.offsetY===0;
+  });
   protected readonly baseSvg = computed(() => {
+    if(this.singleGlobe())return renderGlobe(this.frame()!,this.decorations(),this.preview(),this.positions());
     const result = this.base();
     return result?.status === 'ok' ? renderBase(result.value,this.source()) : '';
   });
@@ -735,6 +749,7 @@ export class NativeMap {
     return frame && this.source().layerOrder?orderedLayers(frame,this.preview(),this.decorations()):undefined;
   });
   protected readonly overlay = computed(() => {
+    if(this.singleGlobe())return '';
     const frame = this.frame();
     return frame ? renderOverlay(frame, this.preview(), this.positions(), this.source().images, this.surface()?.id,this.decorations()) : '';
   });
@@ -748,7 +763,6 @@ export class NativeMap {
     const children=this.source().children;
     return children?.size ? this.available().filter(region=>children.has(region.id)) : [];
   });
-  protected readonly hasMissing = computed(() => this.available().some(r => r.value === null));
   protected readonly page = linkedSignal(() => { this.source(); this.hidden(); return 0; });
   protected readonly pageCount = computed(() => Math.ceil(this.available().length / 8));
   protected readonly regions = computed(() => this.available().slice(this.page()*8, this.page()*8+8));
@@ -765,11 +779,6 @@ export class NativeMap {
     const frame=this.frame();
     return frame && this.decorations().tileLabels ? tileLabels(frame) : [];
   });
-  protected readonly tileScales = computed(() => new Map((this.source().tileLayers??[]).map(layer=>{
-    const values=layer.data.flatMap(d=>d.value==null?[]:[d.value]);
-    const result=describeColorScale(layer.colorScale,values,{tickCount:4});
-    return [layer.id,result.status==='ok'?result.value:undefined] as const;
-  })));
   protected rich(label:object) {
     return (label as {rich?:ReturnType<typeof mapCaptions>[number]['rich']}).rich;
   }
@@ -790,27 +799,11 @@ export class NativeMap {
     this.areaPages.update(pages=>new Map(pages).set(id,Math.max(0,
       Math.min((pages.get(id)??0)+step,Math.ceil(total/12)-1))));
   }
-  protected readonly areaScales = computed(() => {
-    const data = this.model();
-    return new Map((data.sharedScale ? [] : data.areaLayers ?? []).map(layer => {
-      const values = layer.values.flatMap(d => d.value === null ? [] : [d.value]);
-      const result = describeColorScale(layer.colorScale, values, {tickCount: 4});
-      return [layer.id, result.status === 'ok' ? result.value : undefined] as const;
-    }));
+  private readonly bubbleResult=computed(()=>{
+    try {return {value:bubblePanels(this.model(),this.size(),this.formatData)};}
+    catch(error) {return {error};}
   });
-
-  protected readonly references = computed(() => {
-    const size = this.size();
-    return new Map((this.model().pointLayers ?? []).filter(layer => layer.type === 'bubble').map(layer => {
-      const sizes = describeBubbleScale(layer, {...size, tickCount: 3});
-      const colors = layer.colorScale && describeColorScale(
-        {...layer.colorScale, domain:layer.colorScale.domain ?? layer.colorDomain}, [], {tickCount: 4});
-      return [layer.id, {
-        sizes: sizes.status === 'ok' ? sizes.value.ticks : [],
-        colors: colors?.status === 'ok' ? colors.value.ticks : [],
-      }] as const;
-    }));
-  });
+  protected readonly references=computed(()=>this.bubbleResult().value??new Map<string,never>());
 
   protected readonly membersOpen = linkedSignal(() => { this.level().view.selected; return false; });
   protected toggleMembers() { this.membersOpen.update(value => !value); }
@@ -862,6 +855,8 @@ export class NativeMap {
       path:Object.freeze([...path]), camera:Object.freeze({...this.camera()}),
       selection:target ? Object.freeze({...target}) : null, roll:view.roll,
       hiddenLayers:Object.freeze([...(view.hiddenLayers??[])]),
+      legendPages:Object.freeze(Object.fromEntries(view.legendPages)),
+      hiddenLayerClasses:Object.freeze(Object.fromEntries(Object.entries(view.layerMasks??{}).map(([id,mask])=>[id,Object.freeze([...mask])]))),
       hiddenClasses:Object.freeze([...view.hidden]),
       insets:Object.freeze([...this.insetCameras().values()].map(c=>Object.freeze({...c}))),
     });
@@ -894,6 +889,7 @@ export class NativeMap {
     const view={...current.view,camera:snapshot.camera,selected:snapshot.selection??undefined};
     const root=stack.length===1;
     const model={...current.data,globeCenter:view.center??current.data.globeCenter,hiddenLayers:view.hiddenLayers,
+      hiddenColorClasses:{...current.data.hiddenColorClasses,layers:view.layerMasks},
       ...(root ? {data:this.regionData()??current.data.data,areaLayers:this.areaLayers()??current.data.areaLayers,
         routeLayers:this.routeLayers()??current.data.routeLayers,pointLayers:this.pointLayers()??current.data.pointLayers}: {})};
     let checked=viewport(layout(model,size.width,size.height,view.roll,view.hidden),view.camera);
@@ -909,10 +905,11 @@ export class NativeMap {
     return {status:'ok',value:this.frame()!};
   }
 
-  private changeVisibility(patch:Pick<Partial<ViewState>,'hidden'|'hiddenLayers'>):MapResult<MapFrame> {
+  private changeVisibility(patch:Pick<Partial<ViewState>,'hidden'|'hiddenLayers'|'layerMasks'>):MapResult<MapFrame> {
     const size=this.size();
     if (!size || !this.frame()) return this.unavailable();
-    const model={...this.model(),hiddenLayers:patch.hiddenLayers??this.hiddenLayers()};
+    const model={...this.model(),hiddenLayers:patch.hiddenLayers??this.hiddenLayers(),
+      hiddenColorClasses:{...this.model().hiddenColorClasses,layers:patch.layerMasks??this.layerMasks()}};
     const result=layout(model,size.width,size.height,this.roll(),patch.hidden??this.hidden());
     if (result.status==='invalid') return result;
     this.stop();
@@ -935,23 +932,77 @@ export class NativeMap {
     return result;
   }
 
+  protected readonly steps=[-1,1];
+  /** Presentation-only input. Changing orientation must not reset the view. */
+  readonly colorLegend=input<NativeMapData['colorLegend']>();
+  private readonly panelResult=computed(()=>{
+    const frame=this.frame(),data=this.model();
+    if(!frame)return {value:[]};
+    const override=this.atRoot()?this.colorLegend():undefined;
+    try {
+      return {value:colorPanels(frame,override===undefined?data:{...data,colorLegend:override},this.hidden(),
+        this.level().view.legendPages,this.formatData,this.en()?'No data':'Sin datos')};
+    } catch(error) {return {error};}
+  });
+  protected readonly panels=computed(()=>this.panelResult().value??[]);
+  protected pageLabel(panel:ColorLegendPage) {
+    return (this.en()?'Page ':'Página ')+(panel.page+1)+(this.en()?' of ':' de ')+panel.pageCount;
+  }
+  protected pageAction(step:number) {
+    return step<0?(this.en()?'Previous':'Anterior'):(this.en()?'Next':'Siguiente');
+  }
+  getColorLegendPages():readonly ColorLegendPage[] {
+    return this.panels().map(({id,context,page,pageCount,classCount})=>({id,context,page,pageCount,classCount}));
+  }
+  setColorLegendPage(id:string,page:number):MapResult<MapFrame> {
+    const panel=panelById(this.panels(),id),frame=this.frame();
+    if(!frame)return this.unavailable();
+    if(!panel || !Number.isInteger(page) || page<0 || page>=panel.pageCount)
+      return this.invalidState('Unknown color legend or invalid page.');
+    if(page!==panel.page) {
+      this.update({legendPages:new Map(this.level().view.legendPages).set(panel.id,page)});
+      const change=Object.freeze({id:panel.id,context:panel.context,page,pageCount:panel.pageCount,classCount:panel.classCount});
+      this.notify({type:'legendPage',change});
+      this.colorLegendPageChange.emit(change);
+    }
+    return {status:'ok',value:frame};
+  }
+
   setColorClassVisibility(legendId:string,index:number,visible:boolean):MapResult<MapFrame> {
-    if (legendId!=='regions'||typeof visible!=='boolean'||!this.scale()?.classes.some(row=>row.index===index))
+    return this.applyClass(panelById(this.panels(),legendId),index,visible,true);
+  }
+
+  private applyClass(panel:ColorLegendPanel|undefined,index:number,visible:boolean,apply:boolean):MapResult<MapFrame> {
+    const frame=this.frame();
+    if(!frame)return this.unavailable();
+    if(!panel||typeof visible!=='boolean'||!Number.isInteger(index)||index<0||index>=panel.classCount)
       return this.invalidState('Unknown legend or class index.');
-    const indices=new Set(this.hidden());
-    if (visible) indices.delete(index); else indices.add(index);
-    const hidden=Object.freeze([...indices].sort((a,b)=>a-b));
-    const result=this.changeVisibility({hidden});
-    if (result.status==='ok') {
-      const change=Object.freeze({legendId:'regions' as const,classIndex:index,visible,hiddenClassIndices:hidden});
-      this.notify({type:'colorClass',change});
+    // Prevent a controlled consumer echoing an accepted value from creating
+    // another proposal. Shared axes may still have partially hidden members.
+    if(!panel.context.axis && visible===!panel.hidden.includes(index))return {status:'ok',value:frame};
+    const next=(current:readonly number[]=[])=>{
+      const s=new Set(current);
+      if(visible)s.delete(index);else s.add(index);
+      return Object.freeze([...s].sort((a,b)=>a-b));
+    };
+    const members=legendMembers(panel.context);
+    const hidden=members.regions?next(this.hidden()):this.hidden();
+    const layers=this.model().hiddenColorClasses?.layers;
+    const layerMasks={...layers,...Object.fromEntries(members.layers.map(id=>[id,next(layers?.[id])]))};
+    const result:MapResult<MapFrame>=apply?this.changeVisibility({hidden,layerMasks}):{status:'ok',value:frame};
+    if(result.status==='ok') {
+      const change=Object.freeze({legendId:panel.key==='regions'?'regions':panel.id,
+        classIndex:index,visible,context:panel.context,applied:apply,hiddenClassIndices:next(panel.hidden),
+        hiddenClasses:Object.freeze({regions:hidden,layers:Object.freeze(layerMasks)})});
+      this.notify({type:'colorClass',change,applied:apply});
       this.colorClassVisibilityChange.emit(change);
     }
     return result;
   }
 
-  protected toggleClass(index: number) {
-    this.setColorClassVisibility('regions',index,this.hidden().includes(index));
+  protected toggleClass(panel:ColorLegendPanel,row:ColorLegendRow) {
+    if(row.index!==undefined && panel.mode!=='disabled')
+      this.applyClass(panel,row.index,!!row.hidden,panel.mode==='automatic');
   }
 
   private readonly accessibility = inject(Accessibility);
@@ -975,6 +1026,10 @@ export class NativeMap {
   }
 
   constructor() {
+    effect(()=>{
+      const failure=this.panelResult().error??this.bubbleResult().error;
+      if(failure)untracked(()=>this.eventError.emit(failure));
+    });
     let loaded=false;
     let lastModel:NativeMapData|undefined;
     effect(()=>{
@@ -989,6 +1044,7 @@ export class NativeMap {
     });
     inject(DestroyRef).onDestroy(() => {
       this.stop();
+      this.exportRegistry.destroy();
       this.notify({type:'destroy'});
     });
     effect(cleanup=>{
@@ -1052,45 +1108,28 @@ export class NativeMap {
   }
 
   exportColorLegendSvg():string {
-    const frame=this.frame();
-    if (!frame || this.source().showLegend===false) return '';
-    const groups=[];
-    const scale=this.scale();
-    if (scale) {
-      const rows=scale.classes.map(c=>({text:c.name??((c.from??'…')+' – '+(c.to??'…')),
-        color:c.color,hidden:this.hidden().includes(c.index)}));
-      groups.push({name:this.source().title,rows:[
-        ...rows,...scale.ticks.map(t=>({text:this.format(t.value),color:t.color})),
-        ...(this.hasMissing()?[{text:this.en()?'No data':'Sin datos',color:scale.missingColor}]:[]),
-      ]});
-    }
-    for (const layer of [...frame.tileLayers,...frame.areaLayers]) {
-      const axis=this.tileScales().get(layer.id)??this.areaScales().get(layer.id);
-      if (axis) groups.push({name:layer.name,rows:[
-        ...axis.classes.map(c=>({text:c.name??((c.from??'…')+' – '+(c.to??'…')),color:c.color})),
-        ...axis.ticks.map(t=>({text:this.format(t.value),color:t.color})),
-      ]});
-    }
-    for (const layer of frame.pointLayers) {
-      const axis=this.references().get(layer.id);
-      if(axis)groups.push({name:layer.name,rows:axis.colors.map(t=>({text:this.format(t.value),color:t.color}))});
-    }
-    return legendSvg(groups);
+    return legendSvg(this.panels().map(panel=>({name:panel.title,rows:panel.rows})));
   }
 
   exportBubbleLegendSvg():string {
     if (this.source().showLegend===false) return '';
-    return legendSvg(this.frame()?.pointLayers.map(layer=>({
-      name:layer.name,rows:(this.references().get(layer.id)?.sizes??[]).map(t=>({
-        text:this.format(t.value),color:t.color,radius:t.radius,
-      })),
-    }))??[]);
+    return legendSvg(this.frame()?.pointLayers.flatMap(layer=>{
+      const ref=this.references().get(layer.id);
+      return ref?[{name:ref.title,rows:ref.sizes}]:[];
+    })??[]);
   }
+
+  private readonly exportRegistry=new ExportRegistry();
+  readonly registerExportLayer=this.exportRegistry.register.bind(this.exportRegistry);
 
   exportSvg(): string {
     const frame = this.frame();
     const options=this.decorations();
-    return frame ? renderMapSvg(frame, this.selection(), {...options,raster:this.tileSession()?.raster??options.raster}) : '';
+    if(!frame)return '';
+    const level=this.level(), selection=this.selection(), raster=this.tileSession()?.raster??options.raster;
+    const extensions=this.exportRegistry.collect(frame,()=>level===this.level() && frame===this.frame() && selection===this.selection() &&
+      options===this.decorations() && raster===(this.tileSession()?.raster??options.raster));
+    return renderMapSvg(frame,selection,{...options,raster},extensions);
   }
 
   protected measure(event: LayoutEvent) {

@@ -1,3 +1,4 @@
+import type {ExportFragments,ViewFragments} from './export-layers.js';
 import {paint,textureImage,rasterSvg,type LocalRaster,type MapPaint} from './presentation.js';
 import type {MapPlanOptions,MapLayerOrderEntry,MapInsetOptions,MapDrawTarget} from '@neural-maps/core';
 import {chartSvg,highlightSvg} from './studio.js';
@@ -36,12 +37,15 @@ export interface MapInteractionOptions extends MapInteractionRule {
 }
 
 export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
-  'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
+  'colorAxes' | 'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
   description?: string;
   showControls?: boolean;
   annotationSources?: import('./exports.js').AnnotationSources;
   showLabels?: boolean;
   showLegend?: boolean;
+  colorLegend?: import('./legends.js').ColorLegendOptions | false;
+  bubbleLegend?: import('./legends.js').BubbleLegendOptions | false;
+  formatValue?:(value:number)=>string;
   legendPosition?: 'top-right' | 'bottom-left';
   layerLabels?: Readonly<Record<string,string>>;
   camera?: MapCamera;
@@ -105,13 +109,15 @@ export interface ViewState {
   center?: Position;
   selected?: NativeMapTarget;
   hidden: readonly number[];
+  layerMasks?:Readonly<Record<string,readonly number[]>>;
+  legendPages:ReadonlyMap<string,number>;
   hiddenLayers?: readonly string[];
 }
 
 export function home(data?: NativeMapData): ViewState {
   const limits = data?.zoomLimits;
   const zoom = limits ? Math.max(limits[0], Math.min(1, limits[1])) : 1;
-  return {hiddenLayers:data?.hiddenLayers,hidden: data?.hiddenColorClasses?.regions ?? [], camera: {zoom, panX: 0, panY: 0}, roll: 0};
+  return {legendPages:new Map(),layerMasks:data?.hiddenColorClasses?.layers,hiddenLayers:data?.hiddenLayers,hidden: data?.hiddenColorClasses?.regions ?? [], camera: {zoom, panX: 0, panY: 0}, roll: 0};
 }
 
 export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = data.hiddenColorClasses?.regions ?? []) {
@@ -120,9 +126,9 @@ export function layout(data: NativeMapData, width: number, height: number, roll:
     hiddenLayers: data.hiddenLayers,
     rasterLayers:data.raster?[data.raster.layer]:undefined,insets:data.insets,layerOrder:data.layerOrder,
     tileLayers: data.tileLayers, viewGeometry: data.viewGeometry, areaLayers: data.areaLayers,
-    colorAxes: data.sharedScale ? [{
+    colorAxes: data.colorAxes ?? (data.sharedScale ? [{
       id: 'shared', regions: true, layers: data.areaLayers?.map(l => l.id) ?? [], scale: data.sharedScale,
-    }] : undefined,
+    }] : undefined),
     routeLayers: data.routeLayers, pointLayers: data.pointLayers, hiddenColorClasses: {...data.hiddenColorClasses, regions: hidden},
     width, height, padding: data.padding ?? (data.projection==='orthographic' && data.sectors?.length
       ? Math.min(width,height)*0.28 : 14), zoomLimits: data.zoomLimits ?? [1, data.maxZoom ?? 12],
@@ -332,7 +338,7 @@ function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: Reado
 type Presentation=MapDecorations & Pick<NativeMapData,'paint'|'layerOrder'|'raster'|'surface'|'areaLayers'|'sharedScale'>;
 // Native Text and Image cannot be children of the native SVG parser. Keep each
 // at its Core stack position, sharing these exact placements with SVG export.
-function stackParts(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation,surfaceId?:string) {
+function stackParts(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation,surfaceId?:string,keepSlots=false) {
   const boxes=imageBoxes(frame,options.images);
   const parts=frame.stack.map(({target:t})=>{
     const images=t.kind==='point'?boxes.filter(b=>b.layerId===t.layerId):[];
@@ -347,7 +353,7 @@ function stackParts(frame:MapFrame,target:NativeMapTarget|undefined,options:Pres
     if(r?.path)parts.push({key:'active-region',images:[],labels:[],
       content:`<path d="${r.path}" fill="none" stroke="#f59e0b" stroke-width="3"/>`});
   }
-  return parts.filter(p=>p.key===`area-${surfaceId}`||p.content||p.images.length||p.labels.length);
+  return parts.filter(p=>keepSlots||p.key===`area-${surfaceId}`||p.content||p.images.length||p.labels.length);
 }
 export function orderedLayers(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation){
   const raster=surfaceImage(frame,options);
@@ -356,9 +362,13 @@ export function orderedLayers(frame:MapFrame,target:NativeMapTarget|undefined,op
   if(top)parts.push({key:'emphasis',images:[],labels:[],content:top});
   return parts.map(({key,content,images,labels})=>({key,images,labels,surface:raster&&key===`area-${raster.id}`?raster:undefined,texture:key==='source'?textureImage(frame,options.paint):undefined,svg:content?svg(frame,content):''}));
 }
-function ordered(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation,includeText=false,textureMarkup='',surfaceId?:string,image='') {
-  return stackParts(frame,options.highlights?undefined:target,options,surfaceId).map(p=>(p.key===`area-${surfaceId}`?image:'')+p.content+(p.key==='source'?textureMarkup:'')+
-    (includeText?decorationMarkup(p.images,p.labels):'')).join('');
+function ordered(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation,includeText=false,textureMarkup='',surfaceId?:string,image='',extensions?:ViewFragments) {
+  return stackParts(frame,options.highlights?undefined:target,options,surfaceId,extensions?.targeted).map(p=>{
+    if(p.key.startsWith('raster-'))return ''; // The raster is painted under the stack.
+    const content=(surfaceId && p.key==='area-'+surfaceId?image:'')+p.content+(p.key==='source'?textureMarkup:'')+
+      (includeText?decorationMarkup(p.images,p.labels):'');
+    return extensions?extensions.wrap(p.key,content):content;
+  }).join('');
 }
 
 export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string, options:Presentation={}) {
@@ -421,13 +431,22 @@ function polygons(frame: MapFrame, baseOnly = false,options?:Presentation) {
   return paths.join('');
 }
 
+// At the globe's home scale every change of center already redraws the entire
+// base. These layers share pixel coordinates and can use one native bitmap.
+export function renderGlobe(frame:MapFrame,options:Presentation & Pick<NativeMapData,'sectors'|'activeSector'>,
+    target?:NativeMapTarget,positions?:ReadonlyMap<string,XY>) {
+  return svg(frame,globeSvg(frame,options.sectors,options.activeSector)+polygons(frame,true,options)+
+    foreground(frame,options.highlights?undefined:target,positions,options.images)+
+    highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts));
+}
+
 // Draw the base once. The native host applies Core's viewTransform without reparsing every polygon.
 export function renderBase(frame: MapFrame, options?:Presentation & Pick<NativeMapData,'sectors'|'activeSector'>) {
   if(options?.layerOrder)return svg(frame,'');
   return svg(frame, globeSvg(frame,options?.sectors,options?.activeSector)+polygons(frame, true,options));
 }
 
-export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: Presentation & Pick<NativeMapData,'surface'|'areaLayers'|'sharedScale'|'sectors'|'activeSector'> = {}): string {
+export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: Presentation & Pick<NativeMapData,'surface'|'areaLayers'|'sharedScale'|'sectors'|'activeSector'> = {}, extensions?:ExportFragments): string {
   const target = typeof selected === 'string' ? {kind: 'region' as const, id: selected} : selected;
   const tiles=rasterSvg(frame,options.raster);
   if(options.raster?.remote&&!tiles)return '';
@@ -438,9 +457,19 @@ export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarge
   const raster=surfaceImage(frame,options);
   const image=raster ? `<image href="${raster.uri}" width="${frame.width}" height="${frame.height}" opacity="${raster.opacity}" preserveAspectRatio="none"/>` : '';
   const background=options.paint?`<path d="M0 0H${frame.width}V${frame.height}H0Z" fill="${paint(options.paint.background,'#e6f4f7')}"/>`:'';
-  const content=options.layerOrder?ordered(frame,target,options,true,textureMarkup,raster?.id,image):polygons(frame,false,options)+textureMarkup+image+
+  const main=extensions?.byView.get('main');
+  const backdrop=main && options.raster?main.wrap('raster-'+options.raster.layer.id,tiles):tiles;
+  const stack=!!options.layerOrder || main?.targeted;
+  const content=stack?ordered(frame,target,options,true,textureMarkup,raster?.id,image,main):polygons(frame,false,options)+textureMarkup+image+
     foreground(frame,options.highlights?undefined:target,undefined,options.images,raster?.id,undefined,options.surface?.showSourceBorders);
-  const insets=frame.insets.map(i=>`<svg x="${i.bounds.left}" y="${i.bounds.top}" width="${i.frame.width}" height="${i.frame.height}" overflow="hidden"><path d="M0 0H${i.frame.width}V${i.frame.height}H0Z" fill="#e6f4f7"/>${polygons(i.frame)+foreground(i.frame,target)}</svg>`).join('');
-  return svg(frame,metadata+background+tiles+globeSvg(frame,options.sectors,options.activeSector)+content+
-    highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts)+(options.layerOrder?'':decorationSvg(frame,options))+(options.showLabels===false?'':clusterSvg(frame))+insets);
+  const insets=frame.insets.map(i=>{
+    const view=extensions?.byView.get(i.id);
+    const body=view?.targeted?ordered(i.frame,target,{},true,'',undefined,'',view):polygons(i.frame)+foreground(i.frame,target);
+    return `<svg x="${i.bounds.left}" y="${i.bounds.top}" width="${i.frame.width}" height="${i.frame.height}" overflow="hidden"><path d="M0 0H${i.frame.width}V${i.frame.height}H0Z" fill="#e6f4f7"/>`+
+      body+(view?.geometry.join('')??'')+(view?.screen.join('')??'')+(view?.foreground.join('')??'')+'</svg>';
+  }).join('');
+  return svg(frame,metadata+background+backdrop+globeSvg(frame,options.sectors,options.activeSector)+content+
+    (main?.geometry.join('')??'')+highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts)+
+    (stack?'':decorationSvg(frame,options))+(main?.screen.join('')??'')+(options.showLabels===false?'':clusterSvg(frame))+
+    (main?.foreground.join('')??'')+insets+(extensions?.overlay.join('')??''));
 }

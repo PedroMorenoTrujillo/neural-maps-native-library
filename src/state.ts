@@ -15,12 +15,17 @@ export interface NativeMapSnapshot {
   readonly selection: NativeMapTarget | null;
   readonly hiddenLayers: readonly string[];
   readonly hiddenClasses: readonly number[];
+  readonly legendPages:Readonly<Record<string,number>>;
+  readonly hiddenLayerClasses:Readonly<Record<string,readonly number[]>>;
   readonly insets: readonly InsetCamera[];
   readonly roll: number;
 }
 
 export interface ClassVisibility {
-  readonly legendId:'regions';
+  readonly legendId:string;
+  readonly context:import('./legends.js').ColorLegendContext;
+  readonly applied:boolean;
+  readonly hiddenClasses:NonNullable<NativeMapData['hiddenColorClasses']>;
   readonly classIndex:number;
   readonly visible:boolean;
   readonly hiddenClassIndices:readonly number[];
@@ -34,7 +39,8 @@ export type NativeMapEventDetail =
   | {type:'camera';viewId:string;camera:MapCamera;applied:boolean}
   | {type:'selection';item?:NativeMapSelection;applied:boolean}
   | {type:'visibility';hiddenLayers:readonly string[]}
-  | {type:'colorClass';change:ClassVisibility}
+  | {type:'colorClass';change:ClassVisibility;applied:boolean}
+  | {type:'legendPage';change:import('./legends.js').ColorLegendPage}
   | {type:'pointer';action:'move'|'leave';item?:NativeMapSelection};
 export type NativeMapEvent = Readonly<NativeMapEventDetail & {sequence:number;frame:MapFrame}>;
 
@@ -69,9 +75,23 @@ export function updateLevels(data: NativeMapData, previous?: Level[], size?: Siz
       .flatMap(layers=>layers?.map(l=>l.id)??[])]);
     view.hiddenLayers=old.view.hiddenLayers?.filter(id=>ids.has(id));
   }
-  if (data.scale===old.data.scale && data.hiddenColorClasses===old.data.hiddenColorClasses) view.hidden=old.view.hidden;
+  if (data.hiddenColorClasses===old.data.hiddenColorClasses &&
+      data.colorAxes===old.data.colorAxes && data.sharedScale===old.data.sharedScale) {
+    if(data.scale===old.data.scale)view.hidden=old.view.hidden;
+    // A data refresh can remove a layer or reuse its ID with a different
+    // classifier. Never feed an obsolete visibility mask back into Core.
+    if(old.view.layerMasks) {
+      const byId=(input:NativeMapData)=>new Map([
+        ...input.areaLayers??[],...input.tileLayers??[],...input.routeLayers??[],...input.pointLayers??[],
+      ].map(layer=>[layer.id,layer.colorScale] as const));
+      const prior=byId(old.data),current=byId(data);
+      view.layerMasks=Object.fromEntries(Object.entries(old.view.layerMasks).filter(([id])=>
+        current.has(id)&&prior.has(id)&&current.get(id)===prior.get(id)));
+    }
+  }
+  if(data.colorLegend===old.data.colorLegend)view.legendPages=old.view.legendPages;
   if (!size || data.camera) return [root];
-  const plan=(d:NativeMapData,v:ViewState)=>layout({...d,hiddenLayers:v.hiddenLayers,
+  const plan=(d:NativeMapData,v:ViewState)=>layout({...d,hiddenLayers:v.hiddenLayers,hiddenColorClasses:{...d.hiddenColorClasses,layers:v.layerMasks},
     globeCenter:v.center??d.globeCenter},size.width,size.height,v.roll,v.hidden);
   const from=viewport(plan(old.data,old.view),old.data.camera??old.view.camera);
   const to=plan(data,view);

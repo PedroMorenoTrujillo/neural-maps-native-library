@@ -16,3 +16,6 @@ export {surfaceImage} from './surface.js';
 export type {ClassVisibility,NativeMapSnapshot,NativeMapEvent,NativeMapEventDetail} from './state.js';
 export type {AnnotationSources,NativePngCapture} from './exports.js';
 export {annotationsJson} from './exports.js';
+export type {ColorLegendContext,ColorLegendRule,ColorLegendOptions,ColorLegendPage} from './legends.js';
+export type {NativeExportLayerSettings,NativeExportSerializer} from './export-layers.js';
+export type {BubbleLegendContext,BubbleLegendRule,BubbleLegendOptions} from './legends.js';
