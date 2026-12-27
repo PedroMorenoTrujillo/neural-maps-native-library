@@ -180,3 +180,23 @@ Admite una imagen RGBA decodificada de hasta 128×128 en `paint.texture`, con `r
 **ES** En `surface`, ajusta `blur` de 0 a 8 y `edgeFeather` de 0 a 36 píxeles lógicos. Se redondean a la resolución de la textura de hasta 224 px. El suavizado conserva la cobertura y el difuminado reduce el alfa hacia los huecos sin modificar valores ni selección. `showSourceBorders` aplica el trazo de las celdas también con orden de capas explícito. En `MapCaption`, `positions: ['center','above','below']` y `distance: 16` permiten a Core buscar sitios alternativos. Por defecto se usa solo el centro.
 
 **EN** Use `surface.blur` from 0 to 8 and `surface.edgeFeather` from 0 to 36 logical pixels, rounded at the texture resolution of up to 224 px. Smoothing preserves coverage and feathering attenuates alpha near gaps. Both leave values and picking unchanged. `showSourceBorders` uses the source cell stroke even with explicit layer order. Set `MapCaption.positions` to `['center','above','below']` and `distance` to 16 to let Core resolve collisions at alternative positions. Center only is the default.
+
+### Cámara, interacción y CSV
+
+El componente acepta en `NativeMapData` los campos de Core `viewBounds`, `regionVisibility`, `hiddenLayers`, `hiddenColorClasses`, `colors`, `padding` y `zoomLimits`. El par mínimo y máximo prevalece sobre `maxZoom`. Los índices de clase de las regiones son el filtro inicial y se recuperan al restablecer. Ocultar una capa afecta a la presentación y conserva los registros originales para exportación.
+
+Con `touchInteraction: 'page'` la página conserva el desplazamiento incluso con zoom. Los toques y los botones siguen activos. Con `'map'` se admite el arrastre desde el nivel inicial y con `'auto'` se conserva el comportamiento normal. El globo y la edición tienen gestos propios. `interaction` admite `tracking`, `selection`, `hover` y `tooltip` a nivel general, por `regions` y por `layers[id]`. Un valor global falso prevalece. Una capa excluida del toque deja pasar la selección a la siguiente. `description`, `showControls` y `clusterZoom` controlan el texto descriptivo, la barra de cámara y la ampliación de grupos.
+
+Tras medir, usa `getFrame()`, `getData()`, `setCamera(camera)`, `setView(center, zoom, animate)` o `fitBounds(bounds, options)`. Las tres operaciones de escritura devuelven un resultado de Core y antes de medir devuelven `NO_FRAME`. Escucha `cameraChange` y `hovered`. Durante la ampliación el dibujo vectorial conserva su tamaño de origen y se transforma. Al terminar el gesto se vuelve a dibujar con una ventana limitada a dos veces el ancho y alto del mapa. La selección usa la cámara de Core.
+
+`exportCsv()` exporta regiones del nivel actual. Pasa `'areas'`, `'points'`, `'routes'` o `'tiles'` para exportar esas series. Los CSV conservan ceros, nulos, ausencias y miembros originales de clústeres. Se protegen las celdas de texto con prefijos de fórmula. El consumidor controla los permisos de datos y el destino del texto.
+
+### Camera, interaction and CSV
+
+Pass Core's `viewBounds`, `regionVisibility`, `hiddenLayers`, `hiddenColorClasses`, `colors`, `padding` and `zoomLimits` through `NativeMapData`. The limit pair takes precedence over `maxZoom`. Reset restores the initial region class mask. Hidden layers retain their original records for export.
+
+Use `touchInteraction: 'page'` to scroll across a zoomed map while keeping taps and buttons. Choose `'map'` for initial panning or `'auto'` for the default handoff. Globe and editing use dedicated gestures. Restrict `tracking`, `selection`, `hover` and `tooltip` globally under `interaction` or locally under `regions` and `layers[id]`. A global false wins. Ineligible hits pass through to the next geometry. Use `description`, `showControls` and `clusterZoom` for descriptive text, camera controls and group expansion.
+
+After layout, use `getFrame()`, `getData()`, `setCamera(camera)`, `setView(center, zoom, animate)` or `fitBounds(bounds, options)`. The three setters return Core results, including `NO_FRAME` before measurement. Subscribe to `cameraChange` and `hovered`. During zoom the vector drawing scales from its initial size. At rest it redraws within twice the viewport width and height. Picking follows the Core camera.
+
+`exportCsv()` returns current-level regions. Pass `'areas'`, `'points'`, `'routes'` or `'tiles'` for layer records. Exports distinguish zero, null and missing measurements, retain individual cluster members and guard spreadsheet formula prefixes in text. The consumer controls data permissions and where to send the text.

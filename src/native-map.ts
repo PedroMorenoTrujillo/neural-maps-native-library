@@ -1,3 +1,4 @@
+import {exportMapCsv, exportAreasCsv, exportTilesCsv, exportRoutesCsv, exportPointsCsv, type NativeCsvSource} from './csv.js';
 import {TileSession} from './remote.js';
 import {insetView,textureImage,rasterTiles,paint,type InsetCamera} from './presentation.js';
 import {mapCaptions,chartAt,dragCoordinate,type PointDrag,type Highlight,type ChartHit,type MapCaption,type RegionChart} from './studio.js';
@@ -11,9 +12,9 @@ import {NativeGesture} from '@ng-native/components/gestures';
 import {Accessibility} from '@ng-native/device';
 import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
-import {cameraForView, type Position, fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
+import {cameraForView, fitMapBounds, type FitBoundsOptions, type Bounds, type MapResult, type Position, fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
-  clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, orderedLayers, targetAt, viewport, zoom,
+  allows, clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, orderedLayers, targetAt, viewport, zoom,
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
@@ -28,6 +29,9 @@ interface Level {
   imports: [Image, View, Text, Pressable, NativeGesture, NgIcon],
   template: `
     <text class="title" accessibilityRole="header">{{level().data.title}}</text>
+    @if (source().description; as description) {
+      <text testID="map-description" class="source">{{description}}</text>
+    }
     <view class="plot" testID="map-plot" [style.backgroundColor]="background()" [style.height]="plotHeight()" (layout)="measure($event)" [collapsable]="false">
       <view class="drawing" [gesture]="gestures()" [collapsable]="false">
       @if (frame(); as scene) {
@@ -43,7 +47,12 @@ interface Level {
           <view class="layer" testID="map-base" [style.width]="scene.width * scene.viewTransform.scale"
             [style.height]="scene.height * scene.viewTransform.scale"
             [style.left]="scene.viewTransform.offsetX" [style.top]="scene.viewTransform.offsetY">
-            <ng-icon class="drawing" [svg]="baseSvg()"/>
+            @if (baseDrawing(); as drawing) {
+              <view class="layer" testID="map-vector" [style.width]="drawing.width" [style.height]="drawing.height"
+                [style.left]="drawing.left" [style.top]="drawing.top" [style.transform]="drawing.transform">
+                <ng-icon class="drawing" [svg]="vectorSvg()"/>
+              </view>
+            }
             @if (texture(); as pattern) {
               <image class="layer" testID="map-pattern" [src]="pattern.uri" resizeMode="stretch"
                 [style]="{left:0,top:0,width:scene.width*scene.viewTransform.scale,
@@ -151,6 +160,7 @@ interface Level {
       }
     </view>
     @if (frame(); as scene) {
+      @if (source().showControls !== false) {
       <view class="row">
         <pressable class="control" accessibilityRole="button" testID="map-out" [disabled]="scene.camera.zoom <= scene.cameraLimits[0]"
           [accessibilityState]="{disabled:scene.camera.zoom <= scene.cameraLimits[0]}"
@@ -165,13 +175,18 @@ interface Level {
         <pressable class="control" accessibilityRole="button" testID="map-reset"
           (press)="reset()"><text>{{en() ? 'Reset' : 'Restablecer'}}</text></pressable>
       </view>
+      }
       @if (preview(); as item) {
+        @if (tooltipEnabled(item)) {
         <text class="tooltip" testID="map-tooltip" accessibilityLiveRegion="polite">{{tooltip(item)}}</text>
+        }
         @if (item.memberIds && !hover()) {
           <view class="row">
+            @if (source().clusterZoom !== false) {
             <pressable class="control" accessibilityRole="button" testID="map-expand" (press)="expand()">
               <text>{{en() ? 'Zoom to group' : 'Ampliar grupo'}}</text>
             </pressable>
+            }
             <pressable class="control" accessibilityRole="button" testID="map-members"
               [accessibilityState]="{expanded:membersOpen()}" (press)="toggleMembers()">
               <text>{{en() ? 'Records' : 'Registros'}} · {{item.memberIds.length}}</text>
@@ -240,8 +255,8 @@ interface Level {
         <view class="row">
           @for (tile of layer.points; track tile.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-tile-'+layer.id+'-'+tile.id"
-              [accessibilityState]="{selected:active('tile',layer.id,tile.id),disabled:!tile.interactive}"
-              [disabled]="!tile.interactive" (press)="choose({kind:'tile',layerId:layer.id,id:tile.id})">
+              [accessibilityState]="{selected:active('tile',layer.id,tile.id),disabled:!tile.interactive || !selectable('tile',layer.id)}"
+              [disabled]="!tile.interactive || !selectable('tile',layer.id)" (press)="choose({kind:'tile',layerId:layer.id,id:tile.id})">
               <view class="swatch" [style.backgroundColor]="tile.color"/>
               <text class="label">{{tile.name}} · {{tile.value!=null ? format(tile.value) : en()?'No data':'Sin datos'}}</text>
             </pressable>
@@ -273,7 +288,7 @@ interface Level {
           @for (area of layer.features.slice((areaPages().get(layer.id)??0)*12,((areaPages().get(layer.id)??0)+1)*12); track area.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-area-'+layer.id+'-'+area.id"
               [accessibilityState]="{selected:active('area',layer.id,area.id)}"
-              (press)="choose({kind:'area',layerId:layer.id,id:area.id})">
+              [disabled]="!selectable('area',layer.id)" (press)="choose({kind:'area',layerId:layer.id,id:area.id})">
               <view class="swatch" [style.backgroundColor]="area.color"/>
               <text class="label">{{area.name}}{{area.value != null ? ' · '+format(area.value) : ''}}</text>
             </pressable>
@@ -287,7 +302,7 @@ interface Level {
             <pressable class="key" accessibilityRole="button" [testID]="'map-route-'+layer.id+'-'+route.id"
               [accessibilityState]="{selected:active('route',layer.id,route.id)}"
               [accessibilityLabel]="layer.name+' · '+route.name+(route.value!=null ? ' · '+format(route.value) : '')"
-              (press)="choose({kind:'route',layerId:layer.id,id:route.id})">
+              [disabled]="!selectable('route',layer.id)" (press)="choose({kind:'route',layerId:layer.id,id:route.id})">
               <view class="swatch" [style.backgroundColor]="route.color"/>
               <text class="label">{{route.name}}{{route.value != null ? ' · '+format(route.value) : ''}}</text>
             </pressable>
@@ -333,7 +348,7 @@ interface Level {
               [accessibilityState]="{selected: active('point',layer.id,point.id)}"
               [accessibilityLabel]="layer.name+' · '+(point.count>1 ? groupName(point.count) : point.name)
                 +(point.value!=null ? ' · '+format(point.value) : '')+(point.colorValue!=null ? ' · '+format(point.colorValue) : '')"
-              (press)="choose({kind:'point', layerId:layer.id, id:point.id})">
+              [disabled]="!selectable('point',layer.id)" (press)="choose({kind:'point', layerId:layer.id, id:point.id})">
               <view class="swatch" [style.backgroundColor]="point.color"/>
               <text class="label">{{point.count>1 ? groupName(point.count) : point.name}}{{point.value != null ? ' · '+format(point.value) : ''}}{{point.colorValue != null ? ' · '+format(point.colorValue) : ''}}</text>
             </pressable>
@@ -344,7 +359,7 @@ interface Level {
         <text class="subtitle" accessibilityRole="header">{{en()?'Available detail':'Detalle disponible'}}</text>
         <view class="row">
           @for (region of linkedRegions(); track region.id) {
-            <pressable class="key" accessibilityRole="button" [testID]="'map-link-'+region.id"
+            <pressable class="key" accessibilityRole="button" [testID]="'map-link-'+region.id" [disabled]="!selectable('region')"
               [accessibilityState]="{selected:activeRegion(region.id)}"
               (press)="select(region.id)">
               <text class="label">{{region.name}}</text>
@@ -363,7 +378,7 @@ interface Level {
       }
       <view class="row">
         @for (region of regions(); track region.id) {
-          <pressable class="key" accessibilityRole="button" [testID]="'map-key-'+region.id"
+          <pressable class="key" accessibilityRole="button" [testID]="'map-key-'+region.id" [disabled]="!selectable('region')"
             [accessibilityState]="{selected: activeRegion(region.id)}"
             [accessibilityLabel]="regionText(region.id,region.name,region.value,true)"
             (press)="select(region.id)">
@@ -439,6 +454,8 @@ export class NativeMap {
   readonly pointDrag=output<PointDrag>();
   readonly chartSelected=output<ChartHit>();
   readonly selected = output<NativeMapSelection | undefined>();
+  readonly cameraChange = output<MapCamera>();
+  readonly hovered = output<NativeMapSelection | undefined>();
   protected readonly en = computed(() => this.locale() === 'en');
   protected readonly size = signal<{width: number; height: number} | undefined>(undefined);
   readonly height = input<number>();
@@ -447,7 +464,7 @@ export class NativeMap {
     if (override !== undefined && Number.isFinite(override)) return Math.max(120, override);
     return Math.max(232, Math.min(420, Math.round((this.size()?.width ?? 368)*0.75)));
   });
-  private readonly levels = linkedSignal<Level[]>(() => [{data: this.data(), path: [], view: home()}]);
+  private readonly levels = linkedSignal<Level[]>(() => [{data: this.data(), path: [], view: home(this.data())}]);
   protected readonly level = computed(() => this.levels().at(-1)!);
   protected readonly source = computed(() => this.level().data);
   private readonly center = computed(() => this.level().view.center ?? this.source().globeCenter);
@@ -474,6 +491,12 @@ export class NativeMap {
   protected regionText(id:string,name:string,value:number|null,accessible=false) {
     return this.source().formatRegion?.(id,name,value) ??
       (name+(value!=null ? ' · '+this.format(value) : accessible ? (this.en()?' · No data':' · Sin datos') : ''));
+  }
+  protected tooltipEnabled(item:NativeMapSelection) {
+    return allows(this.source().interaction,item,'tooltip');
+  }
+  protected selectable(kind:NativeMapTarget['kind'],layerId?:string) {
+    return allows(this.source().interaction,{kind,layerId},'selection');
   }
   protected tooltip(item:NativeMapSelection) {
     const custom=this.source().formatTooltip?.(item);
@@ -526,8 +549,9 @@ export class NativeMap {
   // A sibling recognizer prevents the parent from also consuming an inset drag.
   // Keep the same recognizer until the pinch ends, even as the scale crosses 1.
   private readonly insetLocks=signal(new Map<string,boolean>());
+  private readonly touchEnabled = computed(() => this.source().touchInteraction !== 'page');
   private readonly insetModes=computed(()=>this.frame()?.insets.map(i=>({
-    id:i.id,pan:this.insetLocks().get(i.id)??(i.frame.camera.zoom>1),
+    id:i.id,pan:this.insetLocks().get(i.id)??(i.frame.camera.zoom>1 || this.source().touchInteraction==='map'),
   }))??[],{equal:(a,b)=>a.length===b.length && a.every((v,i)=>v.id===b[i].id&&v.pan===b[i].pan)});
   private readonly insetGestures=computed(()=>new Map(
     this.insetModes().map(({id,pan})=>[id,this.createInsetGesture(id,pan)]),
@@ -554,7 +578,7 @@ export class NativeMap {
         const view=inset(),frame=map.frame();
         if(ok && view && frame) map.choose(targetAt(frame,{x:e.x+view.bounds.left,y:e.y+view.bounds.top},undefined,map.source()));
       }),
-      Gesture.Pan().withTestId('inset-pan-'+id).enabled(canPan).maxPointers(1).minDistance(8).runOnJS(true)
+      Gesture.Pan().withTestId('inset-pan-'+id).enabled(canPan && this.touchEnabled()).maxPointers(1).minDistance(8).runOnJS(true)
         .onStart(()=>{state.pan=state.pinch?undefined:inset()?.frame.camera;})
         .onUpdate(e=>{
           if(state.pan && e.numberOfPointers===1 && [e.translationX,e.translationY].every(Number.isFinite))
@@ -563,7 +587,7 @@ export class NativeMap {
           if(!ok && state.pan)apply(state.pan);
           state.pan=undefined;
         }),
-      Gesture.Pinch().withTestId('inset-pinch-'+id).runOnJS(true)
+      Gesture.Pinch().withTestId('inset-pinch-'+id).enabled(this.touchEnabled()).runOnJS(true)
         .onStart(()=>{
           state.pan=undefined;
           state.multi=true;
@@ -585,6 +609,45 @@ export class NativeMap {
     x:i.bounds.left,y:i.bounds.top,width:i.frame.width,height:i.frame.height,
     svg:renderMapSvg(i.frame,this.selection()),
   }))??[]);
+  // Resizing Android's SVG bitmap at every animation tick replays every path.
+  // Keep the vector viewport fixed until the gesture settles. The parent still
+  // has Core's exact dimensions and offset, including for off-centre pinches.
+  private readonly animationScale = signal<number | undefined>(undefined);
+  // Android allocates a bitmap as big as the SVG host. At high zoom,
+  // keep a bounded window with half a screen of overscan on either side.
+  // Align to half-screen steps so small pans can reuse the parsed SVG.
+  private readonly vectorWindow = computed(() => {
+    const frame = this.frame();
+    if (!frame || this.source().layerOrder) return;
+    const {scale,offsetX,offsetY} = frame.viewTransform;
+    const backing = this.pinchZoom() ?? this.animationScale() ?? scale;
+    if (backing <= 2) return;
+    const span = Math.min(1, Math.max(2 / backing, 1.5 / scale));
+    const start = (offset:number, size:number) =>
+      Math.max(0, Math.min(1 - span, Math.floor(-2 * offset / size) / (2 * scale))) * size;
+    const left = start(offsetX,frame.width), top = start(offsetY,frame.height);
+    return {left,top,width:frame.width * span,height:frame.height * span};
+  }, {equal:(a,b) => a?.left===b?.left && a?.top===b?.top && a?.width===b?.width && a?.height===b?.height});
+  protected readonly vectorSvg = computed(() => {
+    const window = this.vectorWindow(), svg = this.baseSvg();
+    if (!window) return svg;
+    const {left,top,width,height} = window;
+    return svg.replace(/viewBox="[^"]+"/, 'viewBox="'+[left,top,width,height].join(' ')+'"');
+  });
+  protected readonly baseDrawing = computed(() => {
+    const frame = this.frame();
+    if (!frame || this.source().layerOrder) return;
+    const scale = frame.viewTransform.scale;
+    const window = this.vectorWindow();
+    const width = window?.width ?? frame.width, height = window?.height ?? frame.height;
+    const backing = Math.min(this.pinchZoom() ?? this.animationScale() ?? scale, 2 * frame.width / width);
+    return {
+      width: width * backing, height: height * backing,
+      left: (window?.left ?? 0) * scale + width * (scale - backing) / 2,
+      top: (window?.top ?? 0) * scale + height * (scale - backing) / 2,
+      transform: 'scale(' + (scale / backing) + ')',
+    };
+  });
   protected readonly baseSvg = computed(() => {
     const result = this.base();
     return result?.status === 'ok' ? renderBase(result.value,this.source()) : '';
@@ -624,7 +687,7 @@ export class NativeMap {
     const result = this.base();
     if (result?.status !== 'ok' || this.source().trackRegions===false) return [];
     const features = this.source().viewGeometry || this.globe() ? visibleMapFeatures(result.value) : result.value.baseFeatures;
-    return features.filter(r => !r.classHidden);
+    return features.filter(r => !r.classHidden && (!this.source().regionVisibility || !!r.bounds));
   });
   protected readonly linkedRegions = computed(() => {
     const children=this.source().children;
@@ -780,12 +843,30 @@ export class NativeMap {
       untracked(()=>{
         const frame=this.frame();
         if (!frame) return;
-        if (focus===null) return this.moveCamera(frame.camera,home().camera);
+        if (focus===null) return this.moveCamera(frame.camera,home(this.source()).camera);
         const camera=cameraForView(frame,focus.center,focus.zoom);
         if(camera.status==='ok') this.moveCamera(frame.camera,camera.value);
       });
     });
   }
+
+  /** The current drill level and dynamic series, never the projected clusters. */
+  exportCsv(source: NativeCsvSource = 'regions'): string {
+    const frame = this.frame();
+    if (!frame) return '';
+    switch (source) {
+      case 'regions': return exportMapCsv(frame);
+      case 'points': return this.exportPointsCsv();
+      case 'routes': return this.exportRoutesCsv();
+      case 'tiles': return this.exportTilesCsv();
+      case 'areas': return this.exportAreasCsv();
+    }
+  }
+
+  exportPointsCsv() { return exportPointsCsv(this.model()); }
+  exportAreasCsv() { return exportAreasCsv(this.model()); }
+  exportTilesCsv() { return exportTilesCsv(this.model()); }
+  exportRoutesCsv() { return exportRoutesCsv(this.model()); }
 
   exportSvg(): string {
     const frame = this.frame();
@@ -805,13 +886,62 @@ export class NativeMap {
   private update(patch: Partial<ViewState>) {
     // Core can reuse a grid cell ID for different members after a camera change.
     const regroup = (patch.camera !== undefined || patch.roll !== undefined) &&
-      !Object.hasOwn(patch, 'selected') && this.selection()?.memberIds !== undefined;
+      !Object.hasOwn(patch, 'selected') && this.level().view.selected?.kind==='point' && this.selection()?.memberIds !== undefined;
     if (regroup) patch = {...patch, selected: undefined};
     this.levels.update(stack => {
       const current = stack.at(-1)!;
       return [...stack.slice(0, -1), {...current, view: {...current.view, ...patch}}];
     });
     if (regroup) this.selected.emit(undefined);
+    if (patch.camera) this.cameraChange.emit({...patch.camera});
+  }
+
+  getData() { return this.source().map; }
+  getFrame() { return this.frame(); }
+
+  private unavailable() {
+    return {status:'invalid', diagnostic:{code:'NO_FRAME', path:'frame',
+      message:'The map needs a valid measured layout.'}} as const;
+  }
+
+  setCamera(camera: MapCamera): MapResult<MapFrame> {
+    const frame = this.frame();
+    if (!frame) return this.unavailable();
+    const result = viewport({status:'ok',value:frame},camera);
+    if (result.status==='ok') {
+      this.stop();
+      this.update({camera:result.value.camera});
+    }
+    return result;
+  }
+
+  setView(center: Position, zoom?: number, animate=false): MapResult<MapCamera> {
+    const frame = this.frame();
+    if (!frame) return this.unavailable();
+    const result = cameraForView(frame,center,zoom);
+    if (result.status==='ok') {
+      if (animate) this.moveCamera(frame.camera,result.value);
+      else this.setCamera(result.value);
+    }
+    return result;
+  }
+
+  fitBounds(bounds: Bounds, options?: FitBoundsOptions): MapResult<MapCamera> {
+    const frame = this.frame();
+    if (!frame) return this.unavailable();
+    const result = fitMapBounds(frame,bounds,options);
+    if (result.status==='ok') this.setCamera(result.value);
+    return result;
+  }
+
+  private pointHover(target?: NativeMapTarget) {
+    const previous = this.hover();
+    if (previous?.id===target?.id && previous?.kind===target?.kind &&
+        (previous && 'layerId' in previous ? previous.layerId : undefined) ===
+        (target && 'layerId' in target ? target.layerId : undefined) &&
+        (previous?.kind!=='area' || target?.kind!=='area' || previous.surfaceValue===target.surfaceValue)) return;
+    this.hover.set(target);
+    this.hovered.emit(target ? this.preview() : undefined);
   }
 
   select(id?: string) {
@@ -821,8 +951,9 @@ export class NativeMap {
   selectTarget(target?:NativeMapTarget) { this.choose(target); }
 
   protected choose(target?: NativeMapTarget) {
+    if (target && !this.selectable(target.kind,'layerId' in target ? target.layerId : undefined)) return;
     this.stop();
-    this.hover.set(undefined);
+    this.pointHover();
     this.update({selected: target});
     this.selected.emit(this.selection());
   }
@@ -836,7 +967,7 @@ export class NativeMap {
     this.stop();
     const open=()=>{
       // Save the parent's pre-transition viewport for the return action.
-      this.levels.update(stack => [...stack.slice(0,-1), current, {data,path:[...current.path,id],view:home()}]);
+      this.levels.update(stack => [...stack.slice(0,-1), current, {data,path:[...current.path,id],view:home(data)}]);
       this.selected.emit(undefined);
     };
     const frame=this.frame();
@@ -855,7 +986,7 @@ export class NativeMap {
   reset() {
     this.stop();
     this.pendingRoll.set(undefined);
-    this.update({...home(), selected: undefined,center:undefined});
+    this.update({...home(this.source()), selected: undefined,center:undefined});
     this.selected.emit(undefined);
   }
 
@@ -876,6 +1007,7 @@ export class NativeMap {
   private stop() {
     if (this.animation !== undefined) cancelAnimationFrame(this.animation);
     this.animation = undefined;
+    this.animationScale.set(undefined);
     this.motion.set(undefined);
   }
 
@@ -894,21 +1026,23 @@ export class NativeMap {
       return;
     }
     const start = performance.now(), source = this.source();
+    this.animationScale.set(from.zoom);
     const tick = () => {
-      if (source !== this.source()) return;
+      if (source !== this.source()) return this.stop();
       const t = this.accessibility.reduceMotion() ? 1 : Math.min(1, (performance.now() - start) / (origin || done ? 240 : 180));
       if (origin) this.motion.set(t<1 ? {origin,t} : undefined);
       const mix = (a: number, b: number) => a + (b - a) * t;
       this.update({camera: {zoom: mix(from.zoom, to.zoom), panX: mix(from.panX, to.panX), panY: mix(from.panY, to.panY)}});
       this.animation = t < 1 ? requestAnimationFrame(tick) : undefined;
-      if (t===1) done?.();
+      if (t===1) {this.animationScale.set(undefined); done?.();}
     };
     this.animation = requestAnimationFrame(tick);
   }
 
   // Keep the recognizers stable throughout a pan. At normal zoom the page owns vertical drag.
   private readonly pinchZoom = signal<number | undefined>(undefined);
-  private readonly canPan = computed(() => !!this.editLayer() || this.globe() || (this.pinchZoom() ?? this.camera().zoom) > 1);
+  private readonly canPan = computed(() => this.touchEnabled() && (this.source().touchInteraction==='map' ||
+    !!this.editLayer() || this.globe() || (this.pinchZoom() ?? this.camera().zoom) > 1));
   protected readonly gestures = computed(() => this.createGestures());
 
   private createGestures() {
@@ -917,7 +1051,7 @@ export class NativeMap {
     const map = this;
     // A twist can leave one stationary finger inside the tap recognizer on iOS.
     // Remember all contacts even when the last pointer-up reports one finger.
-    const touch = {multi:false};
+    const touch = {multi:false, radius:0};
     return Gesture.Simultaneous(
       Gesture.Tap().maxDistance(8).runOnJS(true)
       .onTouchesDown(e=>{touch.multi=e.allTouches.length>1;})
@@ -933,8 +1067,8 @@ export class NativeMap {
       }),
       Gesture.Hover().runOnJS(true).onUpdate(event => {
         const frame = map.frame();
-        if (frame && !map.motion()) map.hover.set(targetAt(frame, event,map.surface(),map.decorations()));
-      }).onFinalize(() => map.hover.set(undefined)),
+        if (frame && !map.motion()) map.pointHover(targetAt(frame, event,map.surface(),map.decorations(),'hover'));
+      }).onFinalize(() => map.pointHover()),
       (map.editLayer()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):
         map.globe()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
         .enabled(map.canPan()).maxPointers(1).runOnJS(true)
@@ -950,6 +1084,9 @@ export class NativeMap {
         .onStart(() => {
           map.stop(); map.pan = map.frame()?.camera;
           map.panCenter=map.globe()?map.center()??[0,0]:undefined;
+          // Radius is constant during a drag. Avoid forcing an orthographic
+          // reprojection for each raw move before Angular paints the frame.
+          touch.radius=map.panCenter ? map.frame()?.transform.scale ?? 0 : 0;
         })
         .onUpdate(event => {
           if(map.editLayer()){
@@ -963,7 +1100,7 @@ export class NativeMap {
             return;
           }
           if(map.panCenter && map.pan && event.numberOfPointers===1){
-            const radius=map.frame()?.transform.scale;
+            const radius=touch.radius;
             if (!radius || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
             const degrees=180/Math.PI/radius;
             map.update({center:[map.panCenter[0]-event.translationX*degrees,
@@ -975,7 +1112,7 @@ export class NativeMap {
             zoom: map.pan.zoom, panX: map.pan.panX + event.translationX, panY: map.pan.panY + event.translationY,
           }});
         }).onFinalize((event,success) => {
-          const drag=map.drag,frame=map.frame();
+          const drag=map.drag,frame=drag && map.frame();
           map.drag=undefined;
           if(drag && map.pan && frame){
             const coordinate=success?dragCoordinate(frame,event):undefined;
@@ -983,14 +1120,14 @@ export class NativeMap {
           }
           map.pan = undefined; map.panCenter=undefined;
         }),
-      Gesture.Pinch().runOnJS(true)
+      Gesture.Pinch().enabled(map.touchEnabled()).runOnJS(true)
         .onStart(() => { touch.multi=true; map.stop(); map.pan = undefined; map.pinch = map.frame(); map.pinchZoom.set(map.pinch?.camera.zoom); })
         .onUpdate(event => {
           if (map.pinch && event.scale > 0 && [event.scale, event.focalX, event.focalY].every(Number.isFinite)) {
             map.update({camera: zoom(map.pinch, event.scale, {x: event.focalX, y: event.focalY})});
           }
         }).onFinalize(() => { map.pinch = undefined; map.pinchZoom.set(undefined); }),
-      Gesture.Rotation().runOnJS(true)
+      Gesture.Rotation().enabled(map.touchEnabled()).runOnJS(true)
         .onStart(() => { touch.multi=true; map.stop(); map.angle = map.roll(); })
         .onUpdate(event => map.updateRoll(event.rotation))
         .onFinalize((event, success) => {

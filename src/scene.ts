@@ -1,5 +1,5 @@
 import {paint,textureImage,rasterSvg,type LocalRaster,type MapPaint} from './presentation.js';
-import type {MapLayerOrderEntry,MapInsetOptions,MapDrawTarget} from '@neural-maps/core';
+import type {MapPlanOptions,MapLayerOrderEntry,MapInsetOptions,MapDrawTarget} from '@neural-maps/core';
 import {chartSvg,highlightSvg} from './studio.js';
 import {globeSvg,sectorAt,type GlobeSector} from './globe.js';
 import {surfaceImage,type NativeSurface} from './surface.js';
@@ -22,7 +22,27 @@ export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; lay
   | {kind: 'tile'; layerId: string; id: string}
   | {kind: 'route'; layerId: string; id: string};
 
-export interface NativeMapData extends MapDecorations {
+/** False at the map level cannot be re-enabled by a layer. */
+export interface MapInteractionRule {
+  tracking?: boolean;
+  tooltip?: boolean;
+  hover?: boolean;
+  selection?: boolean;
+}
+
+export interface MapInteractionOptions extends MapInteractionRule {
+  regions?: MapInteractionRule;
+  layers?: Readonly<Record<string, MapInteractionRule>>;
+}
+
+export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
+  'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
+  description?: string;
+  showControls?: boolean;
+  clusterZoom?: boolean;
+  interaction?: MapInteractionOptions;
+  /** Default auto gives one-finger scrolling to the page at 1×. */
+  touchInteraction?: 'map' | 'page' | 'auto';
   raster?:LocalRaster;
   insets?:readonly MapInsetOptions[];
   layerOrder?:readonly MapLayerOrderEntry[];
@@ -78,20 +98,24 @@ export interface ViewState {
   hidden: readonly number[];
 }
 
-export function home(): ViewState {
-  return {hidden: [], camera: {zoom: 1, panX: 0, panY: 0}, roll: 0};
+export function home(data?: NativeMapData): ViewState {
+  const limits = data?.zoomLimits;
+  const zoom = limits ? Math.max(limits[0], Math.min(1, limits[1])) : 1;
+  return {hidden: data?.hiddenColorClasses?.regions ?? [], camera: {zoom, panX: 0, panY: 0}, roll: 0};
 }
 
-export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = []) {
+export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = data.hiddenColorClasses?.regions ?? []) {
   const result = planMap(data.map, {
+    viewBounds: data.viewBounds, regionVisibility: data.regionVisibility, colors: data.colors,
+    hiddenLayers: data.hiddenLayers,
     rasterLayers:data.raster?[data.raster.layer]:undefined,insets:data.insets,layerOrder:data.layerOrder,
     tileLayers: data.tileLayers, viewGeometry: data.viewGeometry, areaLayers: data.areaLayers,
     colorAxes: data.sharedScale ? [{
       id: 'shared', regions: true, layers: data.areaLayers?.map(l => l.id) ?? [], scale: data.sharedScale,
     }] : undefined,
-    routeLayers: data.routeLayers, pointLayers: data.pointLayers, hiddenColorClasses: {regions: hidden},
-    width, height, padding: data.projection==='orthographic' && data.sectors?.length
-      ? Math.min(width,height)*0.28 : 14, zoomLimits: [1, data.maxZoom ?? 12],
+    routeLayers: data.routeLayers, pointLayers: data.pointLayers, hiddenColorClasses: {...data.hiddenColorClasses, regions: hidden},
+    width, height, padding: data.padding ?? (data.projection==='orthographic' && data.sectors?.length
+      ? Math.min(width,height)*0.28 : 14), zoomLimits: data.zoomLimits ?? [1, data.maxZoom ?? 12],
     projection: data.map.coordinateSpace === 'planar' ? 'planar'
       : data.projection==='orthographic'
         ? {name:'orthographic',rotation:[...(data.globeCenter ?? [0,0] as const),roll] as [number,number,number]}
@@ -113,21 +137,34 @@ export function viewport(base: MapResult<MapFrame>, camera: MapCamera) {
 export function zoom(frame: MapFrame, factor: number, anchor?: XY) {
   const camera = zoomCamera(frame, factor, anchor);
   // At the home scale a one-finger drag belongs to the page. Never strand a panned map there.
-  return camera.zoom === 1 ? home().camera : camera;
+  return camera.zoom <= 1 ? {...camera, panX: 0, panY: 0} : camera;
 }
 
 export function regionAt(frame: MapFrame, point: XY) {
   return hitTestMap(frame, point.x, point.y)?.id;
 }
 
+export function allows(options: MapInteractionOptions | undefined, target: Pick<NativeMapTarget,'kind'> & {layerId?: string}, capability: keyof MapInteractionRule) {
+  const local = target.kind === 'region' ? options?.regions :
+    options?.layers && target.layerId !== undefined && Object.hasOwn(options.layers, target.layerId)
+      ? options.layers[target.layerId] : undefined;
+  return options?.tracking !== false && local?.tracking !== false &&
+    options?.[capability] !== false && local?.[capability] !== false;
+}
+
 export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:(pos:Position)=>number|undefined},
-    options?:Pick<NativeMapData,'sectors'|'trackRegions'|'layerOrder'|'captions'>): NativeMapTarget | undefined {
+    options?:Pick<NativeMapData,'sectors'|'trackRegions'|'layerOrder'|'captions'|'interaction'>,
+    capability:'hover'|'selection'='selection'): NativeMapTarget | undefined {
+  const interaction = options?.interaction;
+  const regions = options?.trackRegions !== false && allows(interaction, {kind:'region'}, capability);
+  if (interaction?.tracking === false || interaction?.[capability] === false) return;
   const sector=options?.sectors && sectorAt(frame,point,options.sectors);
-  if(sector!==undefined) return {kind:'region',id:sector};
-  if(options?.layerOrder) {
+  if(regions && sector!==undefined) return {kind:'region',id:sector};
+  if(options?.layerOrder || interaction?.layers) {
     for(const entry of [...frame.stack].reverse()){
       const t=entry.target;
-      if((t.kind==='labels'||t.kind==='markers') && options.captions?.length) {
+      if ('layerId' in t && t.kind!=='raster' && !allows(interaction,{kind:t.kind,layerId:t.layerId},capability)) continue;
+      if((t.kind==='labels'||t.kind==='markers') && options?.captions?.length) {
         for(const label of labelsFor(frame,options,t.kind).reverse()){
           const dx=point.x-label.x,dy=point.y-label.y,angle=(label.rotation??0)*Math.PI/180;
           const localX=dx*Math.cos(angle)+dy*Math.sin(angle);
@@ -135,10 +172,10 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
           const halfHeight='rich' in label&&label.rich?label.rich.height/2:8;
           if(Math.abs(localX)>label.width/2||Math.abs(localY)>halfHeight)continue;
           const row=options.captions.find(c=>c.id===label.id);
-          if(row)return row.target;
+          if(row && (row.target.kind!=='region'||regions) && allows(interaction,row.target,capability))return row.target;
         }
       }
-      if(t.kind==='source' && options.trackRegions!==false){
+      if(t.kind==='source' && regions){
         const id=regionAt(frame,point);
         if(id!==undefined)return {kind:'region',id};
       }
@@ -148,10 +185,14 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
       }
       if(t.kind==='area'){
         const hit=hitTestArea(frame,point.x,point.y,t.layerId,0);
-        if(hit)return {kind:'area',id:hit.feature.id,layerId:t.layerId};
+        if(hit){
+          const pos = surface?.id===t.layerId && pixelToSourceCoordinate(frame,point.x,point.y);
+          const surfaceValue = pos && surface ? surface.sample(pos) : undefined;
+          return {kind:'area',id:hit.feature.id,layerId:t.layerId,...(surfaceValue===undefined?{}:{surfaceValue})};
+        }
       }
       if(t.kind==='tile'){
-        const hit=hitTestTile(frame,point.x,point.y);
+        const hit=hitTestTile(frame,point.x,point.y,t.layerId);
         if(hit?.layerId===t.layerId)return {kind:'tile',id:hit.id,layerId:t.layerId};
       }
     }
@@ -169,7 +210,7 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
   }
   const tile=hitTestTile(frame,point.x,point.y);
   if (tile) return {kind:'tile',layerId:tile.layerId,id:tile.id};
-  if(options?.trackRegions===false) return undefined;
+  if(!regions) return undefined;
   const id = regionAt(frame, point);
   return id === undefined ? undefined : {kind: 'region', id};
 }
@@ -192,7 +233,7 @@ export function describe(frame: MapFrame, target: NativeMapTarget, path: readonl
     return p && {...target, name: p.name, value: p.value, colorValue: p.colorValue, memberIds: p.count > 1 ? p.memberIds : undefined, path};
   }
   const r = getMapFeature(frame, target.id);
-  if (!r || r.classHidden) return undefined;
+  if (!r || r.classHidden || !r.bounds) return undefined;
   return {...target, name: r.name, value: r.value, path};
 }
 
@@ -324,8 +365,15 @@ function polygons(frame: MapFrame, baseOnly = false,options?:Presentation) {
     const fill = /^#[0-9a-f]{6}$/i.test(region.color) ? region.color : '#b4c5d2';
 
     const outline = region.boundaryPath ?? region.path;
-    if(!options?.raster) paths.push(`<path fill-rule="evenodd" d="${region.path}" fill="${fill}"/>`);
-    if (outline) paths.push(`<path d="${outline}" fill="none" stroke="${paint(options?.paint?.border,'#ffffff')}" stroke-width="${frame.baseFeatures.length > 40 ? 0.4 : 1.5}"/>`);
+    // A single SVG path can paint fill and stroke unless Core clipped a
+    // virtual edge (horizon or date line). Never stroke a synthetic seam.
+    const stroke = 'stroke="'+paint(options?.paint?.border,'#ffffff')+'" stroke-width="'+(frame.baseFeatures.length > 40 ? 0.4 : 1.5)+'"';
+    if (!options?.raster && outline === region.path) {
+      paths.push(`<path fill-rule="evenodd" d="${region.path}" fill="${fill}" ${stroke}/>`);
+    } else {
+      if (!options?.raster) paths.push(`<path fill-rule="evenodd" d="${region.path}" fill="${fill}"/>`);
+      if (outline) paths.push(`<path d="${outline}" fill="none" ${stroke}/>`);
+    }
   }
   if(typeof options?.paint?.texture==='string'){
     const step=Math.max(9,Math.ceil(Math.max(frame.width,frame.height)/85));

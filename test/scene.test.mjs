@@ -480,3 +480,60 @@ test('caption placement follows the Core priority list when two anchors coincide
   assert.equal(labels.length,2);
   assert.notEqual(labels[0].y,labels[1].y);
 });
+
+test('native layout keeps zoom, visibility, color and class masks consistent with selection and export',()=>{
+  const options={...data,colors:{east:'#aa1133'},zoomLimits:[.5,8],padding:6,
+    regionVisibility:{visibleIds:['east']}};
+  const f=ok(layout(options,360,240,0));
+  assert.equal(getMapFeature(f,'east').color,'#aa1133');
+  assert.equal(describe(f,{kind:'region',id:'west'},[]),undefined);
+  assert.equal(regionAt(f,point(f,-9,0)),undefined);
+  assert.equal(regionAt(f,point(f,4,0)),'east');
+  assert.match(renderMapSvg(f),/#aa1133/);
+  assert.equal(zoom(f,.02).zoom,.5);
+  assert.equal(zoom(f,20).zoom,8);
+  assert.equal(layout({...data,zoomLimits:[12,1]},360,240,0).status,'invalid');
+  assert.equal(layout({...data,regionVisibility:{hiddenIds:['unknown']}},360,240,0).status,'invalid');
+  const fit=ok(layout({...data,viewBounds:{left:-.3,top:-.3,right:.3,bottom:.3}},360,240,0));
+  assert.notEqual(fit.transform.scale,frame.transform.scale);
+  const masked=ok(layout({...data,scale:{classes:[{to:5,color:'#334455'},{from:6,color:'#668899'}]},
+    hiddenColorClasses:{regions:[1]}},360,240,0));
+  assert.equal(regionAt(masked,point(masked,4,0)),undefined);
+  assert.equal(describe(masked,{kind:'region',id:'east'},[]),undefined);
+});
+
+test('interaction rules fall through visible layers independently for hover and taps',()=>{
+  const ports=ok(preparePointLayer([{id:'pin',coordinate:[4,0]}],{id:'ports',radius:8}));
+  const lines=ok(prepareRouteLayer([{id:'axis',coordinates:[[1,0],[7,0]]}],{id:'axis',width:5}));
+  const options={...data,pointLayers:[ports],routeLayers:[lines]};
+  const f=ok(layout(options,360,240,0)), xy=point(f,4,0);
+  const hit=(interaction,cap)=>targetAt(f,xy,undefined,{interaction},cap)?.kind;
+  const rules={layers:{ports:{selection:false},axis:{hover:false}}};
+  assert.equal(hit(rules,'hover'),'point');
+  assert.equal(hit(rules,'selection'),'route');
+  assert.equal(hit({tracking:false,layers:{ports:{tracking:true}}}),undefined);
+  assert.equal(hit({layers:{ports:{tracking:false},axis:{tracking:false}}}),'region');
+  const hidden=ok(layout({...options,hiddenLayers:['ports','axis']},360,240,0));
+  assert.equal(targetAt(hidden,point(hidden,4,0))?.kind,'region');
+  assert.equal(hidden.pointLayers.length+hidden.routeLayers.length,0);
+  assert.equal(targetAt(hidden,point(hidden,4,0),undefined,{interaction:{regions:{selection:false}}}),undefined);
+});
+
+test('native SVG combines identical boundaries without introducing artificial seams or filling holes',()=>{
+  const svg=renderBase(frame);
+  assert.equal(svg.match(/<path /g)?.length,2);
+  assert.match(svg,/fill-rule="evenodd"[^>]+stroke-width=/);
+  assert.equal(regionAt(frame,point(frame,-5,0)),undefined);
+  const polar = ok(prepareMap({type:'FeatureCollection',features:[
+    {type:'Feature',id:'cap',properties:{},geometry:{type:'Polygon',coordinates:[
+      [[-180,-87],[90,-87],[0,-87],[-90,-87],[-180,-87]],
+      [[-180,-72],[-90,-73],[0,-68],[90,-76],[-180,-72]],
+    ]}},
+  ]},{source:map.source}));
+  const clipped=ok(layout({map:polar,title:'Polar',data:[]},360,240,0));
+  const split = clipped.baseFeatures.filter(f=>f.path && f.boundaryPath!==undefined && f.boundaryPath!==f.path);
+  assert.ok(split.length);
+  for (const f of split) {
+    assert.ok(!renderBase(clipped).includes('d="'+f.path+'" fill="none"'));
+  }
+});
