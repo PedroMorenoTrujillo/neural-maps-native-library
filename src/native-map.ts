@@ -139,9 +139,13 @@ interface Level {
       </view>
       @for (inset of insetDrawings();track inset.id){
         <view class="layer" [testID]="'inset-'+inset.id" [collapsable]="false" [gesture]="inset.gesture"
-          [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"
+          [accessible]="true" accessibilityRole="image"
+          [accessibilityLabel]="(en()?'Inset map, ':'Recuadro, ')+inset.name+(en()?', zoom ':', aumento ')+format(inset.zoom)+'×'"
           [style]="{left:inset.x,top:inset.y,width:inset.width,height:inset.height,overflow:'hidden',backgroundColor:'#e6f4f7'}">
-          <view class="drawing" pointerEvents="none"><ng-icon class="drawing" [svg]="inset.svg"/></view>
+          <view class="drawing" pointerEvents="none" [accessible]="false"
+            [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants">
+            <ng-icon class="drawing" [svg]="inset.svg"/>
+          </view>
           <view class="inset-border" pointerEvents="none"/>
         </view>
       }
@@ -577,7 +581,8 @@ export class NativeMap {
   }
   protected readonly insetDrawings=computed(()=>this.frame()?.insets.map(i=>({
     gesture:this.insetGestures().get(i.id)!,
-    id:i.id,x:i.bounds.left,y:i.bounds.top,width:i.frame.width,height:i.frame.height,
+    id:i.id,name:i.name,zoom:i.frame.camera.zoom,
+    x:i.bounds.left,y:i.bounds.top,width:i.frame.width,height:i.frame.height,
     svg:renderMapSvg(i.frame,this.selection()),
   }))??[]);
   protected readonly baseSvg = computed(() => {
