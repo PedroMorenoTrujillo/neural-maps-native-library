@@ -7,7 +7,7 @@ import {NativeGesture} from '@ng-native/components/gestures';
 import {Accessibility} from '@ng-native/device';
 import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
-import {describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
+import {fitFeatureCamera, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
   clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, targetAt, viewport, zoom,
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
@@ -79,7 +79,7 @@ interface Level {
           (press)="reset()"><text>{{en() ? 'Reset' : 'Restablecer'}}</text></pressable>
       </view>
       @if (preview(); as item) {
-        <text class="tooltip" testID="map-tooltip" accessibilityLiveRegion="polite">{{item.memberIds ? groupName(item.memberIds.length) : item.name}}{{item.value != null ? ' · '+format(item.value) : ''}}{{item.colorValue != null ? ' · '+format(item.colorValue) : ''}}</text>
+        <text class="tooltip" testID="map-tooltip" accessibilityLiveRegion="polite">{{tooltip(item)}}</text>
         @if (item.memberIds && !hover()) {
           <view class="row">
             <pressable class="control" accessibilityRole="button" testID="map-expand" (press)="expand()">
@@ -147,12 +147,23 @@ interface Level {
           </view>
         }
         <view class="row">
-          @for (area of layer.features; track area.id) {
+          @if (layer.features.length > 12) {
+            <pressable class="control" accessibilityRole="button" [testID]="'areas-prev-'+layer.id"
+              [disabled]="!areaPages().get(layer.id)" (press)="pageAreas(layer.id,-1,layer.features.length)">
+              <text>{{en()?'Previous areas':'Áreas anteriores'}}</text>
+            </pressable>
+            <pressable class="control" accessibilityRole="button" [testID]="'areas-next-'+layer.id"
+              [disabled]="((areaPages().get(layer.id)??0)+1)*12>=layer.features.length"
+              (press)="pageAreas(layer.id,1,layer.features.length)">
+              <text>{{en()?'Next areas':'Más áreas'}}</text>
+            </pressable>
+          }
+          @for (area of layer.features.slice((areaPages().get(layer.id)??0)*12,((areaPages().get(layer.id)??0)+1)*12); track area.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-area-'+layer.id+'-'+area.id"
               [accessibilityState]="{selected:active('area',layer.id,area.id)}"
               (press)="choose({kind:'area',layerId:layer.id,id:area.id})">
               <view class="swatch" [style.backgroundColor]="area.color"/>
-              <text class="label">{{area.name}} · {{area.value ?? '—'}}</text>
+              <text class="label">{{area.name}}{{area.value != null ? ' · '+format(area.value) : ''}}</text>
             </pressable>
           }
         </view>
@@ -214,6 +225,18 @@ interface Level {
           }
         </view>
       }
+      @if (linkedRegions().length) {
+        <text class="subtitle" accessibilityRole="header">{{en()?'Available detail':'Detalle disponible'}}</text>
+        <view class="row">
+          @for (region of linkedRegions(); track region.id) {
+            <pressable class="key" accessibilityRole="button" [testID]="'map-link-'+region.id"
+              [accessibilityState]="{selected:selection()?.kind==='region' && selection()?.id===region.id}"
+              (press)="select(region.id)">
+              <text class="label">{{region.name}}</text>
+            </pressable>
+          }
+        </view>
+      }
       @if (pageCount() > 1) {
         <view class="row">
           <pressable class="control" accessibilityRole="button" testID="map-prev" [disabled]="page() === 0"
@@ -227,14 +250,16 @@ interface Level {
         @for (region of regions(); track region.id) {
           <pressable class="key" accessibilityRole="button" [testID]="'map-key-'+region.id"
             [accessibilityState]="{selected: selection()?.kind === 'region' && region.id === selection()?.id}"
-            [accessibilityLabel]="region.name+' '+(region.value ?? (en() ? 'No data' : 'Sin datos'))"
+            [accessibilityLabel]="regionText(region.id,region.name,region.value,true)"
             (press)="select(region.id)">
             <view class="swatch" [style.backgroundColor]="region.color"/>
-            <text class="label">{{region.name}}{{region.value != null ? ' · '+format(region.value) : ''}}</text>
+            <text class="label">{{regionText(region.id,region.name,region.value)}}</text>
           </pressable>
         }
       </view>
-      <text class="source">{{level().data.map.source.attribution}}</text>
+      @for (credit of credits(); track $index) {
+        <text class="source">{{credit}}</text>
+      }
     }
   `,
   styles: `
@@ -263,6 +288,8 @@ interface Level {
 })
 export class NativeMap {
   readonly data = input.required<NativeMapData>();
+  /** Repaint root values without resetting camera, selection or the current drill path. */
+  readonly regionData = input<readonly MapDatum[]>();
   readonly locale = input<'es' | 'en'>('es');
   readonly selected = output<NativeMapSelection | undefined>();
   protected readonly en = computed(() => this.locale() === 'en');
@@ -278,11 +305,33 @@ export class NativeMap {
   private readonly source = computed(() => this.level().data);
   private readonly roll = computed(() => this.level().view.roll);
   protected readonly hidden = computed(() => this.level().view.hidden);
-  protected readonly scale = computed(() => legend(this.source()));
+  private readonly atRoot = computed(() => !this.level().path.length);
+  private readonly model = computed(() => {
+    const source=this.source();
+    const rows=this.atRoot() ? this.regionData() : undefined;
+    return rows ? {...source,data:rows} : source;
+  });
+  protected readonly scale = computed(() => legend(this.model()));
+  protected readonly credits = computed(() => {
+    const data=this.source();
+    return [...new Set([data.map.source.attribution,...(data.areaLayers??[]).map(l=>l.map.source.attribution)])];
+  });
+  protected regionText(id:string,name:string,value:number|null,accessible=false) {
+    return this.source().formatRegion?.(id,name,value) ??
+      (name+(value!=null ? ' · '+this.format(value) : accessible ? (this.en()?' · No data':' · Sin datos') : ''));
+  }
+  protected tooltip(item:NativeMapSelection) {
+    const custom=this.source().formatTooltip?.(item);
+    if (custom!==undefined) return custom;
+    if (item.kind==='region') return this.regionText(item.id,item.name,item.value);
+    return (item.memberIds ? this.groupName(item.memberIds.length) : item.name)
+      +(item.value!=null ? ' · '+this.format(item.value) : '')
+      +(item.colorValue!=null ? ' · '+this.format(item.colorValue) : '');
+  }
   protected readonly format = (n: number) => Number(n.toFixed(2)).toLocaleString(this.en() ? 'en' : 'es');
   private readonly base = computed(() => {
     const size = this.size();
-    return size && layout(this.source(), size.width, size.height, this.roll(), this.hidden());
+    return size && layout(this.model(), size.width, size.height, this.roll(), this.hidden());
   });
   private readonly camera = computed(() => this.level().view.camera);
   protected readonly frame = computed(() => {
@@ -328,8 +377,12 @@ export class NativeMap {
     const result = this.base();
     return result?.status === 'ok' ? result.value.baseFeatures.filter(r => !r.classHidden) : [];
   });
+  protected readonly linkedRegions = computed(() => {
+    const children=this.source().children;
+    return children?.size ? this.available().filter(region=>children.has(region.id)) : [];
+  });
   protected readonly hasMissing = computed(() => this.available().some(r => r.value === null));
-  protected readonly page = linkedSignal(() => { this.available(); return 0; });
+  protected readonly page = linkedSignal(() => { this.source(); this.hidden(); return 0; });
   protected readonly pageCount = computed(() => Math.ceil(this.available().length / 8));
   protected readonly regions = computed(() => this.available().slice(this.page()*8, this.page()*8+8));
 
@@ -352,6 +405,11 @@ export class NativeMap {
     return this.en() ? count+' points' : count+' puntos';
   }
 
+  protected readonly areaPages = linkedSignal(() => { this.source(); return new Map<string,number>(); });
+  protected pageAreas(id:string,step:number,total:number) {
+    this.areaPages.update(pages=>new Map(pages).set(id,Math.max(0,
+      Math.min((pages.get(id)??0)+step,Math.ceil(total/12)-1))));
+  }
   protected readonly areaScales = computed(() => {
     const data = this.source();
     return new Map((data.sharedScale ? [] : data.areaLayers ?? []).map(layer => {
@@ -409,6 +467,7 @@ export class NativeMap {
   }
 
   protected toggleClass(index: number) {
+    this.stop();
     const hidden = this.hidden();
     this.update({hidden: hidden.includes(index) ? hidden.filter(i => i !== index) : [...hidden, index]});
     if (this.level().view.selected && !this.selection()) this.choose();
@@ -480,8 +539,15 @@ export class NativeMap {
     const data = current.data.children?.get(id);
     if (!data) return;
     this.stop();
-    this.levels.update(stack => [...stack, {data, path: [...current.path, id], view: home()}]);
-    this.selected.emit(undefined);
+    const open=()=>{
+      // Save the parent's pre-transition viewport for the return action.
+      this.levels.update(stack => [...stack.slice(0,-1), current, {data,path:[...current.path,id],view:home()}]);
+      this.selected.emit(undefined);
+    };
+    const frame=this.frame();
+    const to=frame && current.data.animateDrilldown ? fitFeatureCamera(frame,id) : undefined;
+    if (frame && to) this.moveCamera(frame.camera,to,undefined,open);
+    else open();
   }
 
   back() {
@@ -499,6 +565,7 @@ export class NativeMap {
   }
 
   rotate(delta: number) {
+    this.stop();
     if (Number.isFinite(delta) && this.source().map.coordinateSpace === 'geographic') {
       this.update({roll: (this.roll() + delta) % 360});
     }
@@ -516,18 +583,23 @@ export class NativeMap {
     this.moveCamera(frame.camera, zoom(frame, factor));
   }
 
-  private moveCamera(from: MapCamera, to: MapCamera, origin?: MapFrame) {
+  private moveCamera(from: MapCamera, to: MapCamera, origin?: MapFrame, done?:()=>void) {
     this.stop();
-    if (to.zoom === from.zoom && to.panX === from.panX && to.panY === from.panY) return;
-    if (this.accessibility.reduceMotion() || typeof requestAnimationFrame !== 'function') return this.update({camera: to});
+    if (to.zoom === from.zoom && to.panX === from.panX && to.panY === from.panY) return done?.();
+    if (this.accessibility.reduceMotion() || typeof requestAnimationFrame !== 'function') {
+      if (done) done();
+      else this.update({camera:to});
+      return;
+    }
     const start = performance.now(), source = this.source();
     const tick = () => {
       if (source !== this.source()) return;
-      const t = this.accessibility.reduceMotion() ? 1 : Math.min(1, (performance.now() - start) / (origin ? 240 : 180));
+      const t = this.accessibility.reduceMotion() ? 1 : Math.min(1, (performance.now() - start) / (origin || done ? 240 : 180));
       if (origin) this.motion.set(t<1 ? {origin,t} : undefined);
       const mix = (a: number, b: number) => a + (b - a) * t;
       this.update({camera: {zoom: mix(from.zoom, to.zoom), panX: mix(from.panX, to.panX), panY: mix(from.panY, to.panY)}});
       this.animation = t < 1 ? requestAnimationFrame(tick) : undefined;
+      if (t===1) done?.();
     };
     this.animation = requestAnimationFrame(tick);
   }

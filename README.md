@@ -89,3 +89,17 @@ const model: NativeMapData = {
 `exportSvg()` includes configured PNGs and line captions. With the standalone API use `renderMapSvg(frame, selection, model)`. Use modest foreground layers. Each visible item has an accessible control. Device tests remain pending. No geography is bundled.
 
 `exportSvg()` incluye imágenes y etiquetas de línea configuradas. En la API independiente usa `renderMapSvg(frame, selection, model)`. Utiliza capas pequeñas, cada elemento visible tiene su propio control accesible. Quedan pendientes las pruebas físicas. El SDK no incorpora cartografía.
+
+## Detalle, presentación y valores · Detail, presentation and values
+
+Usa `viewGeometry` para ajustar la vista a otra geometría preparada en el mismo espacio de coordenadas. Al ocultar una capa, mantén ese encuadre para comparar. `formatRegion(id, name, value)` devuelve el texto de la lista y de accesibilidad. `formatTooltip(item)` personaliza el texto del detalle sin insertar HTML en el SVG.
+
+Set `viewGeometry` to a prepared extent in the same coordinate space. Keep that extent when hiding an overlay for a stable comparison. `formatRegion(id, name, value)` labels region controls and accessibility entries. `formatTooltip(item)` returns plain text without adding markup to the SVG export.
+
+```html
+<neu-native-map [data]="building" [regionData]="occupancy()" (selected)="inspect($event)" />
+```
+
+Mantén estable el objeto raíz. Actualiza `regionData` con otro array de `MapDatum` para cambiar los valores sin perder el zoom. Cada hijo usa sus propios datos. `animateDrilldown: true` acerca la cámara a la región durante 240 ms antes de entrar y conserva la cámara anterior al volver. Con movimiento reducido el cambio es inmediato. Las áreas se presentan en páginas de 12.
+
+Keep the root model stable and replace `regionData` with a fresh array of `MapDatum` to repaint without losing zoom. Each child owns its own data. With `animateDrilldown: true`, the camera focuses on a region for 240 ms before entering. Back restores the previous view. Reduced motion skips the transition. Area controls display 12 entries per page.

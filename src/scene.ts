@@ -17,6 +17,13 @@ export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; lay
 
 export interface NativeMapData extends MapDecorations {
   projection?: NativeProjection;
+  /** Project this independent extent with the map, e.g. an overlay's source. */
+  viewGeometry?: PreparedMap;
+  /** Use plain native text for tooltip and accessible key text. */
+  formatRegion?: (id:string, name:string, value:number|null) => string;
+  formatTooltip?: (item:NativeMapSelection) => string;
+  /** Fly to the selected geometry before opening the child. */
+  animateDrilldown?: boolean;
   /** Compact overview linked to the projected viewport. */
   overview?: boolean;
   pointLayers?: readonly PreparedPointLayer[];
@@ -54,7 +61,7 @@ export function home(): ViewState {
 
 export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = []) {
   const result = planMap(data.map, {
-    areaLayers: data.areaLayers,
+    viewGeometry: data.viewGeometry, areaLayers: data.areaLayers,
     colorAxes: data.sharedScale ? [{
       id: 'shared', regions: true, layers: data.areaLayers?.map(l => l.id) ?? [], scale: data.sharedScale,
     }] : undefined,
@@ -65,7 +72,6 @@ export function layout(data: NativeMapData, width: number, height: number, roll:
     regionNames: data.names, data: [...data.data],
     colorScale: data.scale ?? (data.data.length ? undefined : {missingColor:'#94b6c4'}),
   });
-  // The vector footprint remains visible as the fallback while the native image loads.
   return result;
 }
 

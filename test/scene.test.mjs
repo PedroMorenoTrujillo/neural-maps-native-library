@@ -216,3 +216,23 @@ test('locator follows a displaced zoom and remains within the base',()=>{
   assert.deepEqual(overviewBox(scene,120),{left:24,top:20,width:60,height:40});
   assert.deepEqual(overviewBox(frame,120),{left:0,top:0,width:120,height:80});
 });
+
+test('fitting independent geometry preserves the base and rejects coordinate space mismatches',()=>{
+  const input={type:'FeatureCollection',features:[
+    {id:'focus',type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[ring(3,-1,5,1)]}},
+  ]};
+  const focus=ok(prepareMap(input,{source:map.source}));
+  const small=ok(layout({...data,viewGeometry:focus},360,240,0));
+  const center=point(small,4,0);
+  assert.ok(Math.abs(center.x-180)<1 && Math.abs(center.y-120)<1);
+  assert.equal(regionAt(small,center),'east');
+  assert.equal(small.baseFeatures.length,frame.baseFeatures.length);
+  assert.ok(Math.abs(point(small,5,0).x-center.x)>Math.abs(point(frame,5,0).x-point(frame,4,0).x));
+  const planar=ok(prepareMap(input,{source:map.source,coordinateSpace:'planar'}));
+  assert.equal(layout({...data,viewGeometry:planar},360,240,0).diagnostic.code,'COORDINATE_SPACE_MISMATCH');
+});
+
+test('formatters cannot inject native tooltip markup into exported geometry',()=>{
+  const formatted=ok(layout({...data,formatRegion:()=>'<not-a-region/>',formatTooltip:()=>'<not-a-tooltip/>'},360,240,0));
+  assert.equal(renderMapSvg(formatted),renderMapSvg(frame));
+});
