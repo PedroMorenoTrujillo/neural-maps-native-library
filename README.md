@@ -114,3 +114,9 @@ La imagen PNG local usa hasta 224 píxeles por lado. La cámara reutiliza esa te
 The local PNG uses up to 224 pixels per side. Zoom reuses this texture. SVG export resamples the current viewport. Shared scales or incompatible grids retain vector fills. Device performance and visual sharpness at high zoom still require hardware checks.
 
 Con `wrapLongitude: true` el giro cambia el meridiano central para evitar inclinar las celdas polares. With `wrapLongitude: true`, rotation changes the central meridian to keep polar cells valid.
+
+## Proyección regional y series temporales · Regional projection and time series
+
+Para Lambert usa projection = 'lambertConformalConic' con centralMeridian, parallels y latitudeLimit. viewGeometry fija el encuadre regional. El giro mantiene el meridiano. Los controles de regiones parten de la extensión visible. Cambia las entradas pointLayers y routeLayers del componente con arrays inmutables de Core para actualizar un periodo sin perder cámara ni selección. Conserva los ID de capa y elemento. Un array vacío oculta la capa y undefined recupera la serie del modelo. Solo se aplican al nivel raíz.
+
+Use projection = 'lambertConformalConic' with centralMeridian, parallels and latitudeLimit. viewGeometry fits the regional extent. Roll preserves the central meridian. Region controls start with the visible extent. Bind new immutable Core arrays to the component's pointLayers and routeLayers inputs to update a period while retaining camera and selection. Keep layer and item IDs stable. An empty array hides the layer and undefined restores the model series. Overrides apply at the root only.

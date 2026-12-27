@@ -12,7 +12,7 @@ import {
 } from '@neural-maps/core';
 import {routeSvg} from './routes.js';
 
-export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller';
+export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller' | 'lambertConformalConic';
 export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; layerId: string; id: string}
   | {kind: 'area'; layerId: string; id: string; surfaceValue?:number}
   | {kind: 'tile'; layerId: string; id: string}
@@ -22,6 +22,10 @@ export interface NativeMapData extends MapDecorations {
   /** Optional first-layer surface. Other layers and original feature hits stay vector. */
   surface?: NativeSurface;
   projection?: NativeProjection;
+  /** Geographic orientation is independent of gesture roll. */
+  centralMeridian?: number;
+  parallels?: readonly [number, number];
+  latitudeLimit?: number;
   /** Project this independent extent with the map, e.g. an overlay's source. */
   viewGeometry?: PreparedMap;
   /** Use plain native text for tooltip and accessible key text. */
@@ -77,7 +81,8 @@ export function layout(data: NativeMapData, width: number, height: number, roll:
       // Pole-touching periodic cells cannot be tilted in Core's cylindrical projections.
       : data.surface && 'wrapLongitude' in data.surface && data.surface.wrapLongitude
         ? {name:data.projection ?? 'equirectangular',centralMeridian:((roll+540)%360+360)%360-180}
-        : {name: data.projection ?? 'equirectangular', rotation: [0, 0, roll]},
+        : {name: data.projection ?? 'equirectangular', rotation: [0, 0, roll],
+           centralMeridian: data.centralMeridian, parallels: data.parallels, latitudeLimit: data.latitudeLimit},
     regionNames: data.names, data: [...data.data],
     colorScale: data.scale ?? (data.data.length ? undefined : {missingColor:'#94b6c4'}),
   });

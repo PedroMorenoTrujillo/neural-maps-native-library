@@ -8,7 +8,7 @@ import {NativeGesture} from '@ng-native/components/gestures';
 import {Accessibility} from '@ng-native/device';
 import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
-import {fitFeatureCamera, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
+import {fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
   clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, targetAt, viewport, zoom,
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
@@ -209,6 +209,7 @@ interface Level {
           @for (route of layer.routes; track route.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-route-'+layer.id+'-'+route.id"
               [accessibilityState]="{selected:active('route',layer.id,route.id)}"
+              [accessibilityLabel]="layer.name+' · '+route.name+(route.value!=null ? ' · '+format(route.value) : '')"
               (press)="choose({kind:'route',layerId:layer.id,id:route.id})">
               <view class="swatch" [style.backgroundColor]="route.color"/>
               <text class="label">{{route.name}}{{route.value != null ? ' · '+format(route.value) : ''}}</text>
@@ -253,9 +254,11 @@ interface Level {
           @for (point of layer.points.slice((pointPages().get(layer.id)??0)*24,((pointPages().get(layer.id)??0)+1)*24); track point.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-point-'+layer.id+'-'+point.id"
               [accessibilityState]="{selected: active('point',layer.id,point.id)}"
+              [accessibilityLabel]="layer.name+' · '+(point.count>1 ? groupName(point.count) : point.name)
+                +(point.value!=null ? ' · '+format(point.value) : '')+(point.colorValue!=null ? ' · '+format(point.colorValue) : '')"
               (press)="choose({kind:'point', layerId:layer.id, id:point.id})">
               <view class="swatch" [style.backgroundColor]="point.color"/>
-              <text class="label">{{point.count>1 ? groupName(point.count) : point.name}}{{point.value != null ? ' · '+point.value : ''}}{{point.colorValue != null ? ' · '+point.colorValue : ''}}</text>
+              <text class="label">{{point.count>1 ? groupName(point.count) : point.name}}{{point.value != null ? ' · '+format(point.value) : ''}}{{point.colorValue != null ? ' · '+format(point.colorValue) : ''}}</text>
             </pressable>
           }
         </view>
@@ -325,6 +328,9 @@ export class NativeMap {
   readonly data = input.required<NativeMapData>();
   /** Repaint root values without resetting camera, selection or the current drill path. */
   readonly regionData = input<readonly MapDatum[]>();
+  /** Replace the root route series by stable layer and feature IDs, without losing the camera. */
+  readonly routeLayers = input<readonly PreparedRouteLayer[]>();
+  readonly pointLayers = input<readonly PreparedPointLayer[]>();
   readonly locale = input<'es' | 'en'>('es');
   readonly selected = output<NativeMapSelection | undefined>();
   protected readonly en = computed(() => this.locale() === 'en');
@@ -344,7 +350,11 @@ export class NativeMap {
   private readonly model = computed(() => {
     const source=this.source();
     const rows=this.atRoot() ? this.regionData() : undefined;
-    return rows ? {...source,data:rows} : source;
+    const routes=this.atRoot() ? this.routeLayers() : undefined;
+    const points=this.atRoot() ? this.pointLayers() : undefined;
+    if (!rows && !routes && !points) return source;
+    return {...source,data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
+      pointLayers:points ?? source.pointLayers};
   });
   protected readonly scale = computed(() => legend(this.model()));
   protected readonly credits = computed(() => {
@@ -414,7 +424,9 @@ export class NativeMap {
   });
   private readonly available = computed(() => {
     const result = this.base();
-    return result?.status === 'ok' ? result.value.baseFeatures.filter(r => !r.classHidden) : [];
+    if (result?.status !== 'ok') return [];
+    const features = this.source().viewGeometry ? visibleMapFeatures(result.value) : result.value.baseFeatures;
+    return features.filter(r => !r.classHidden);
   });
   protected readonly linkedRegions = computed(() => {
     const children=this.source().children;
@@ -469,7 +481,7 @@ export class NativeMap {
 
   protected readonly references = computed(() => {
     const size = this.size();
-    return new Map((this.source().pointLayers ?? []).filter(layer => layer.type === 'bubble').map(layer => {
+    return new Map((this.model().pointLayers ?? []).filter(layer => layer.type === 'bubble').map(layer => {
       const sizes = describeBubbleScale(layer, {...size, tickCount: 3});
       const colors = layer.colorScale && describeColorScale(
         {...layer.colorScale, domain:layer.colorScale.domain ?? layer.colorDomain}, [], {tickCount: 4});
@@ -495,7 +507,7 @@ export class NativeMap {
   protected readonly members = computed(() => {
     const selected = this.selection();
     if (selected?.kind !== 'point' || !selected.memberIds) return [];
-    const layer = this.source().pointLayers?.find(p => p.id === selected.layerId);
+    const layer = this.model().pointLayers?.find(p => p.id === selected.layerId);
     if (!layer) return [];
     const start = this.memberPage()*12;
     return selected.memberIds.slice(start,start+12).flatMap(id => getPreparedPoint(layer,id) ?? []);

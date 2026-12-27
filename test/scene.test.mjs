@@ -236,3 +236,16 @@ test('formatters cannot inject native tooltip markup into exported geometry',()=
   const formatted=ok(layout({...data,formatRegion:()=>'<not-a-region/>',formatTooltip:()=>'<not-a-tooltip/>'},360,240,0));
   assert.equal(renderMapSvg(formatted),renderMapSvg(frame));
 });
+
+test('Lambert standard parallels and central meridian survive geographic roll and zoom',()=>{
+  const model={...data,projection:'lambertConformalConic',centralMeridian:14,parallels:[46,50],latitudeLimit:85};
+  for(const roll of [0,20]) {
+    const base=ok(layout(model,380,270,roll));
+    assert.equal(base.projection,'lambertConformalConic');
+    const anchor=point(base,4,0);
+    const moved=ok(viewport({status:'ok',value:base},zoom(base,2,anchor)));
+    assert.equal(regionAt(moved,anchor),'east');
+    assert.notDeepEqual(point(ok(layout({...model,centralMeridian:-10},380,270,roll)),4,0),anchor);
+  }
+  assert.equal(layout({...model,parallels:[90,-90]},380,270,0).status,'invalid');
+});
