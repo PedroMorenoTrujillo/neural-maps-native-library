@@ -1,4 +1,6 @@
 export type {GlobeSector} from './globe.js';
+export type {Highlight,PointDrag,MapCaption,RegionChart,ChartHit} from './studio.js';
+export {mapCaptions,dragCoordinate,chartAt} from './studio.js';
 export {NativeMap} from './native-map.js';
 export {layout, viewport, clusterCamera, legend, targetAt, regionAt, renderMapSvg, zoom} from './scene.js';
 export type {NativeMapData, NativeMapSelection, NativeMapTarget, NativeProjection} from './scene.js';

@@ -1,3 +1,4 @@
+import {mapCaptions,chartAt,dragCoordinate,type PointDrag,type Highlight,type ChartHit,type MapCaption,type RegionChart} from './studio.js';
 import {surfaceImage} from './surface.js';
 import {clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
 import {
@@ -268,7 +269,7 @@ interface Level {
         <view class="row">
           @for (region of linkedRegions(); track region.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-link-'+region.id"
-              [accessibilityState]="{selected:selection()?.kind==='region' && selection()?.id===region.id}"
+              [accessibilityState]="{selected:activeRegion(region.id)}"
               (press)="select(region.id)">
               <text class="label">{{region.name}}</text>
             </pressable>
@@ -287,7 +288,7 @@ interface Level {
       <view class="row">
         @for (region of regions(); track region.id) {
           <pressable class="key" accessibilityRole="button" [testID]="'map-key-'+region.id"
-            [accessibilityState]="{selected: selection()?.kind === 'region' && region.id === selection()?.id}"
+            [accessibilityState]="{selected: activeRegion(region.id)}"
             [accessibilityLabel]="regionText(region.id,region.name,region.value,true)"
             (press)="select(region.id)">
             <view class="swatch" [style.backgroundColor]="region.color"/>
@@ -334,6 +335,12 @@ export class NativeMap {
   readonly routeLayers = input<readonly PreparedRouteLayer[]>();
   readonly pointLayers = input<readonly PreparedPointLayer[]>();
   readonly locale = input<'es' | 'en'>('es');
+  readonly highlights=input<readonly Highlight[]>();
+  readonly captions=input<readonly MapCaption[]>();
+  readonly charts=input<readonly RegionChart[]>();
+  readonly editLayer=input<string>();
+  readonly pointDrag=output<PointDrag>();
+  readonly chartSelected=output<ChartHit>();
   readonly selected = output<NativeMapSelection | undefined>();
   protected readonly en = computed(() => this.locale() === 'en');
   protected readonly size = signal<{width: number; height: number} | undefined>(undefined);
@@ -423,9 +430,14 @@ export class NativeMap {
     const result=this.base();
     return result?.status==='ok' ? surfaceImage(result.value,this.model()) : undefined;
   });
+  private readonly decorations=computed(()=>{
+    const source=this.source();
+    return {...source,highlights:this.highlights()??source.highlights,
+      captions:this.captions()??source.captions,charts:this.charts()??source.charts};
+  });
   protected readonly overlay = computed(() => {
     const frame = this.frame();
-    return frame ? renderOverlay(frame, this.preview(), this.positions(), this.source().images, this.surface()?.id) : '';
+    return frame ? renderOverlay(frame, this.preview(), this.positions(), this.source().images, this.surface()?.id,this.decorations()) : '';
   });
   private readonly available = computed(() => {
     const result = this.base();
@@ -461,7 +473,7 @@ export class NativeMap {
   })));
   protected readonly labels = computed(() => {
     const frame = this.frame();
-    return frame && this.source().lineLabels ? lineLabels(frame) : [];
+    return frame ? [...mapCaptions(frame,this.decorations().captions),...(this.source().lineLabels?lineLabels(frame):[])] : [];
   });
   protected readonly groups = computed(() =>
     this.frame()?.pointLayers.flatMap(layer => layer.points.filter(point => point.count > 1 && point.clusterLabel !== false)
@@ -526,7 +538,14 @@ export class NativeMap {
     this.moveCamera(frame.camera, camera, frame);
   }
 
+  protected activeRegion(id:string) {
+    const set=this.decorations().highlights;
+    return set?set.some(t=>t.kind==='region'&&t.id===id):
+      this.selection()?.kind==='region'&&this.selection()?.id===id;
+  }
   protected active(kind: 'tile' | 'point' | 'route' | 'area', layer: string, id: string) {
+    const set=this.decorations().highlights;
+    if(set && (kind==='point'||kind==='route')) return set.some(t=>t.kind===kind&&t.layerId===layer&&t.id===id);
     const active = this.selection();
     return active?.kind === kind && active.layerId === layer && active.id === id;
   }
@@ -540,6 +559,7 @@ export class NativeMap {
 
   private readonly accessibility = inject(Accessibility);
   private animation?: number;
+  private drag?:PointDrag;
   private pan?: MapCamera;
   private panCenter?: Position;
   private pinch?: MapFrame;
@@ -575,7 +595,7 @@ export class NativeMap {
 
   exportSvg(): string {
     const frame = this.frame();
-    return frame ? renderMapSvg(frame, this.selection(), this.source()) : '';
+    return frame ? renderMapSvg(frame, this.selection(), this.decorations()) : '';
   }
 
   protected measure(event: LayoutEvent) {
@@ -602,6 +622,8 @@ export class NativeMap {
   select(id?: string) {
     this.choose(id === undefined ? undefined : {kind: 'region', id});
   }
+
+  selectTarget(target?:NativeMapTarget) { this.choose(target); }
 
   protected choose(target?: NativeMapTarget) {
     this.stop();
@@ -691,12 +713,14 @@ export class NativeMap {
 
   // Keep the recognizers stable throughout a pan. At normal zoom the page owns vertical drag.
   private readonly pinchZoom = signal<number | undefined>(undefined);
-  private readonly canPan = computed(() => this.globe() || (this.pinchZoom() ?? this.camera().zoom) > 1);
+  private readonly canPan = computed(() => !!this.editLayer() || this.globe() || (this.pinchZoom() ?? this.camera().zoom) > 1);
   protected readonly gestures = computed(() => Gesture.Simultaneous(
     Gesture.Tap().maxDistance(8).runOnJS(true).onEnd((event, success) => {
       const frame = this.frame();
       if (frame && success) {
         if (this.motion()) {this.stop(); return;}
+        const chart=chartAt(frame,event,this.decorations().charts);
+        if(chart) {this.chartSelected.emit(chart);return;}
         this.choose(targetAt(frame, event,this.surface(),this.source()));
       }
     }),
@@ -704,13 +728,33 @@ export class NativeMap {
       const frame = this.frame();
       if (frame && !this.motion()) this.hover.set(targetAt(frame, event,this.surface(),this.source()));
     }).onFinalize(() => this.hover.set(undefined)),
-    (this.globe()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
+    (this.editLayer()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):
+      this.globe()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
       .enabled(this.canPan()).maxPointers(1).runOnJS(true)
+      .onBegin(event=>{
+        this.drag=undefined;
+        const frame=this.frame(),layerId=this.editLayer();
+        if(!frame||!layerId) return;
+        const target=targetAt(frame,event);
+        const coordinate=dragCoordinate(frame,event);
+        if(coordinate && target?.kind==='point' && target.layerId===layerId)
+          this.drag={id:target.id,layerId,coordinate,phase:'move'};
+      })
       .onStart(() => {
         this.stop(); this.pan = this.frame()?.camera;
         this.panCenter=this.globe()?this.center()??[0,0]:undefined;
       })
       .onUpdate(event => {
+        if(this.editLayer()){
+          const frame=this.frame();
+          if(!frame || !this.pan || !this.drag || event.numberOfPointers!==1) return;
+          const coordinate=dragCoordinate(frame,event);
+          if(coordinate){
+            this.drag={...this.drag,coordinate};
+            this.pointDrag.emit(this.drag);
+          }
+          return;
+        }
         if(this.panCenter && this.pan && event.numberOfPointers===1){
           const radius=this.frame()?.transform.scale;
           if (!radius || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
@@ -723,7 +767,15 @@ export class NativeMap {
             && Number.isFinite(event.translationY)) this.update({camera: {
           zoom: this.pan.zoom, panX: this.pan.panX + event.translationX, panY: this.pan.panY + event.translationY,
         }});
-      }).onFinalize(() => { this.pan = undefined; this.panCenter=undefined; }),
+      }).onFinalize((event,success) => {
+        const drag=this.drag,frame=this.frame();
+        this.drag=undefined;
+        if(drag && this.pan && frame){
+          const coordinate=success?dragCoordinate(frame,event):undefined;
+          this.pointDrag.emit({...drag,coordinate:coordinate??drag.coordinate,phase:coordinate?'commit':'cancel'});
+        }
+        this.pan = undefined; this.panCenter=undefined;
+      }),
     Gesture.Pinch().runOnJS(true)
       .onStart(() => { this.stop(); this.pan = undefined; this.pinch = this.frame(); this.pinchZoom.set(this.pinch?.camera.zoom); })
       .onUpdate(event => {

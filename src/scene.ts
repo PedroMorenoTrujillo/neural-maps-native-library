@@ -1,3 +1,4 @@
+import {chartSvg,highlightSvg} from './studio.js';
 import {globeSvg,sectorAt,type GlobeSector} from './globe.js';
 import {surfaceImage,type NativeSurface} from './surface.js';
 import {isPreparedPointImage} from '@neural-maps/core';
@@ -233,8 +234,8 @@ function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: Reado
   return parts.join('');
 }
 
-export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string) {
-  const content = foreground(frame, target, positions, images, surfaceId);
+export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string, options:MapDecorations={}) {
+  const content = foreground(frame, options.highlights?undefined:target, positions, images, surfaceId)+highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts);
   return content ? svg(frame, content) : '';
 }
 
@@ -262,5 +263,5 @@ export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarge
   const target = typeof selected === 'string' ? {kind: 'region' as const, id: selected} : selected;
   const raster=surfaceImage(frame,options);
   const image=raster ? `<image href="${raster.uri}" width="${frame.width}" height="${frame.height}" opacity="${raster.opacity}" preserveAspectRatio="none"/>` : '';
-  return svg(frame, globeSvg(frame,options.sectors,options.activeSector) + polygons(frame) + image + foreground(frame, target, undefined, options.images, raster?.id) + decorationSvg(frame, options));
+  return svg(frame, globeSvg(frame,options.sectors,options.activeSector) + polygons(frame) + image + foreground(frame, options.highlights?undefined:target, undefined, options.images, raster?.id) + highlightSvg(frame,options.highlights) + chartSvg(frame,options.charts) + decorationSvg(frame, options));
 }

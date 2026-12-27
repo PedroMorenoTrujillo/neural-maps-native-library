@@ -271,3 +271,51 @@ test('orthographic sector hit testing follows measured limb and filters unsafe p
     assert.equal(targetAt(f,{x,y},undefined,{trackRegions:false}),undefined);
   }
 });
+
+import {chartAt,chartSvg,dragCoordinate,highlightSvg,mapCaptions} from '../dist/studio.js';
+
+test('chart arcs and hit testing follow the region under resize and camera moves',()=>{
+  const charts=[{id:'east',radius:18,hole:.5,offset:{x:.04,y:-.04},parts:[
+    {id:'left',value:1,color:'#812084'},{id:'right',value:3,color:'#118899'},
+    {id:'bad',value:3,color:'url(bad)'},
+  ]}];
+  for(const [w,h] of [[250,360],[480,225]]){
+    const base=layout(data,w,h,0);
+    for(const f of [ok(base),ok(viewport(base,zoom(ok(base),1.25)))]){
+      const a=getMapFeature(f,'east').anchor;
+      const x=a.x+.04*w,y=a.y-.04*h;
+      assert.deepEqual(chartAt(f,{x:x+10,y:y-10},charts),{regionId:'east',partId:'left',value:1});
+      assert.equal(chartAt(f,{x:x-14,y},charts)?.partId,'right');
+      assert.equal(chartAt(f,{x,y},charts),undefined);
+      assert.equal(chartAt(f,{x:x+19,y},charts),undefined);
+      const svg=chartSvg(f,charts);
+      assert.ok(renderMapSvg(f,undefined,{charts}).includes(svg));
+      assert.doesNotMatch(svg,/bad|NaN/);
+    }
+  }
+});
+
+test('inverse drag uses the Core camera and ignores positions outside the host',()=>{
+  for(const projection of ['equalEarth','mercator','miller','equirectangular']){
+    const base=layout({...data,projection},430,295,18);
+    const f=ok(viewport(base,zoom(ok(base),1.2)));
+    const back=dragCoordinate(f,point(f,3,1));
+    assert.ok(Math.hypot(back[0]-3,back[1]-1)<1e-5);
+    assert.equal(dragCoordinate(f,{x:-1,y:145}),undefined);
+    assert.equal(dragCoordinate(f,{x:NaN,y:145}),undefined);
+  }
+});
+
+test('controlled highlights distinguish equal IDs, captions escape XML and hide collisions',()=>{
+  const layer=ok(preparePointLayer([{id:'east',coordinate:[4,0]}],{id:'cities',radius:6}));
+  const f=ok(layout({...data,pointLayers:[layer]},360,250,0));
+  const region={kind:'region',id:'east'},city={kind:'point',layerId:'cities',id:'east'};
+  const svg=highlightSvg(f,[region,city]);
+  assert.match(svg,/circle/);
+  assert.match(svg,/#a1410c/);
+  assert.equal(highlightSvg(f,[{...city,layerId:'missing'}]),'');
+  assert.equal(highlightSvg(f,[]),'');
+  const captions=[{id:'p',text:'<city>',target:city,priority:5},{id:'q',text:'X',target:city}];
+  assert.deepEqual(mapCaptions(f,captions).map(c=>c.id),['p']);
+  assert.match(renderMapSvg(f,undefined,{captions}),/&lt;city&gt;/);
+});

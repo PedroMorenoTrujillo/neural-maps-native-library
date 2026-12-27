@@ -126,3 +126,15 @@ Use `projection: 'orthographic'` and `globeCenter: [longitude, latitude]` in deg
 
 ### Vista ortográfica y cámara
 Usa `projection: 'orthographic'` y `globeCenter: [longitud, latitud]` en grados. Arrastra en horizontal o usa el botón de giro. Core recorta el hemisferio oculto. Cada elemento de `sectors` indica el id de región, peso angular positivo, color hexadecimal de seis cifras y radio relativo al globo (mayor que 1 y hasta 2,1). Resalta uno con `activeSector`. El toque devuelve su región. Ofrece controles con etiquetas para las regiones ocultas. Para interactuar solo con puntos usa `trackRegions: false`. Cambia `focus` a `{center, zoom}` para navegar, null para volver al inicio o undefined para dejar la navegación manual. La preferencia de movimiento reducido omite la transición.
+
+### Controlled overlays and edits
+
+Bind `highlights` to an array of region, point or route targets. An empty array keeps the selection controlled. Keep layer IDs for points and routes. Use `selectTarget` to inspect an entity from a separate accessible table. Bind `captions` to region or point targets for Core collision placement, and `charts` to region IDs for proportional pie or ring sectors. Chart offsets are viewport fractions and radii are logical pixels. `chartSelected` emits region, slice ID and value. Provide equivalent labelled controls outside the plot.
+
+Setting `editLayer` reserves long-press drags for points of that layer. Handle `pointDrag` with a temporary preview on move, save only on commit and discard on cancel. Core converts positions back to longitude and latitude. Supply updated `pointLayers` and `routeLayers` without replacing the base data or resetting the camera. Disable editing for normal panning.
+
+### Superposiciones y edición controlada
+
+Vincula `highlights` a una lista de regiones, puntos o rutas. La lista vacía mantiene el control externo. Conserva el identificador de capa para puntos y rutas. Usa `selectTarget` desde una tabla accesible. Vincula `captions` a regiones o puntos para distribuir los textos mediante Core. `charts` asocia sectores y anillos a regiones. Los desplazamientos son fracciones de la vista y los radios se expresan en píxeles lógicos. `chartSelected` comunica región, sector y valor. Añade controles equivalentes con etiquetas fuera del gráfico.
+
+Con `editLayer` se arrastran los puntos de esa capa tras una pulsación larga. En `pointDrag`, muestra una vista previa durante move, guarda solo en commit y descarta en cancel. Core recupera longitud y latitud. Actualiza `pointLayers` y `routeLayers` conservando los datos base y la cámara. Desactiva la edición para desplazar el mapa.

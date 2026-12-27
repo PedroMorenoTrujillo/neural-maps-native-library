@@ -1,6 +1,10 @@
+import {mapCaptions,type MapCaption,type RegionChart,type Highlight} from './studio.js';
 import {getTilePoint, isPreparedPointImage, layoutLabels, type MapFrame, type PreparedPointImage, type XY} from '@neural-maps/core';
 
 export interface MapDecorations {
+  captions?:readonly MapCaption[];
+  charts?:readonly RegionChart[];
+  highlights?:readonly Highlight[];
   /** Local PNGs only. Resource identity also distinguishes equal names. */
   images?: ReadonlyMap<PreparedPointImage, string>;
   /** Place one upright native label on each visible line. */
@@ -82,7 +86,7 @@ export function tileLabels(frame:MapFrame) {
 export function decorationSvg(frame: MapFrame, options: MapDecorations) {
   const images=imageBoxes(frame,options.images).map(i=>
     `<image href="${i.uri}" x="${i.x-i.width/2}" y="${i.y-i.height/2}" width="${i.width}" height="${i.height}" opacity="${i.opacity}" preserveAspectRatio="none" transform="rotate(${i.rotation} ${i.x} ${i.y})"/>`);
-  const labels=[...(options.lineLabels?lineLabels(frame):[]),...(options.tileLabels?tileLabels(frame):[])].map(l=>{
+  const labels=[...mapCaptions(frame,options.captions),...(options.lineLabels?lineLabels(frame):[]),...(options.tileLabels?tileLabels(frame):[])].map(l=>{
     const text=l.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
     return `<text x="${l.x}" y="${l.y}" transform="rotate(${l.rotation} ${l.x} ${l.y})" text-anchor="middle" dominant-baseline="central" font-size="11" stroke="white" stroke-width="3" paint-order="stroke" fill="#123249">${text}</text>`;
   });

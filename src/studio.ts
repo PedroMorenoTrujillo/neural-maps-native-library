@@ -1,0 +1,118 @@
+import {getMapFeature,getMapPoint,getMapRoute,layoutLabels,pixelToLonLat,
+  type MapFrame,type Position,type XY} from '@neural-maps/core';
+import {routeSvg} from './routes.js';
+import type {NativeMapTarget} from './scene.js';
+
+export type Highlight=Extract<NativeMapTarget,{kind:'region'|'route'|'point'}>;
+export interface PointDrag {
+  id:string;
+  layerId:string;
+  coordinate:Position;
+  phase:'move'|'commit'|'cancel';
+}
+
+export function dragCoordinate(frame:MapFrame,point:XY):Position|undefined {
+  if(!Number.isFinite(point.x)||!Number.isFinite(point.y)||point.x<0||point.y<0||
+    point.x>frame.width||point.y>frame.height) return;
+  const pos=pixelToLonLat(frame,point.x,point.y);
+  if(pos && Math.abs(pos[0])<=180 && Math.abs(pos[1])<=90) return pos;
+}
+
+export function highlightSvg(frame:MapFrame,items?:readonly Highlight[]) {
+  if(!items?.length) return '';
+  const regions:string[]=[],routes:string[]=[],points:string[]=[];
+  for(const item of items) {
+    if(item.kind==='region'){
+      const r=getMapFeature(frame,item.id);
+      if(r?.path && !r.classHidden) regions.push(`<path d="${r.path}" fill="${/^#[\da-f]{6}$/i.test(r.color)?r.color:'#92b6d3'}" fill-rule="evenodd" stroke="#a1410c" stroke-width="2"/>`);
+    } else if(item.kind==='route'){
+      const r=getMapRoute(frame,item.layerId,item.id);
+      if(r) routes.push(routeSvg(r,true));
+    } else {
+      const p=getMapPoint(frame,item.layerId,item.id);
+      if(p) points.push(`<circle cx="${p.x}" cy="${p.y}" r="${p.radius+2}" fill="#f3bf52" stroke="#142b44" stroke-width="2"/>`);
+    }
+  }
+  const live=[...regions,...routes,...points].join('');
+  return live?`<path d="M0 0H${frame.width}V${frame.height}H0Z" fill="#ffffff" fill-opacity="0.57"/>`+live:'';
+}
+
+export interface MapCaption {
+  id:string;
+  target:Extract<Highlight,{kind:'region'|'point'}>;
+  text:string;
+  rotation?:number;
+  offset?:XY;
+  priority?:number;
+}
+export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[]) {
+  const candidates=rows.flatMap(row=>{
+    const t=row.target;
+    const point=t.kind==='region'?getMapFeature(frame,t.id)?.anchor:getMapPoint(frame,t.layerId,t.id);
+    if(!point || !row.text) return [];
+    const anchor={x:point.x+(row.offset?.x??0),y:point.y+(row.offset?.y??0)};
+    return [{id:row.id,text:row.text,anchor,rotation:row.rotation??0,priority:row.priority??1,
+      positions:['center' as const],fontSize:11,lineHeight:16}];
+  });
+  const result=layoutLabels(candidates,{width:frame.width,height:frame.height,padding:3,maxLabels:80});
+  return result.status==='ok'?result.value.labels.map(label=>({
+    ...label,width:Math.ceil(label.renderedLines![0].width)+6,
+  })):[];
+}
+
+export interface RegionChart {
+  id:string;
+  radius:number;
+  hole?:number;
+  /** Offset from the feature anchor in fractions of the viewport. */
+  offset:XY;
+  parts:readonly {id:string;value:number;color:string}[];
+}
+export interface ChartHit {regionId:string;partId:string;value:number}
+const tau=2*Math.PI;
+function charts(frame:MapFrame,rows:readonly RegionChart[]) {
+  return rows.flatMap(row=>{
+    const f=getMapFeature(frame,row.id);
+    if(!f?.anchor||f.classHidden||!Number.isFinite(row.radius)||row.radius<=0||
+      !Number.isFinite(row.offset.x)||!Number.isFinite(row.offset.y)) return [];
+    const radius=Math.min(row.radius,frame.width/6,frame.height/6);
+    const inner=Number.isFinite(row.hole)?Math.max(0,Math.min(.9,row.hole!))*radius:0;
+    const x=f.anchor.x+frame.width*row.offset.x,y=f.anchor.y+frame.height*row.offset.y;
+    const parts=row.parts.filter(p=>p.value>0&&Number.isFinite(p.value)&&/^#[a-f0-9]{6}$/i.test(p.color));
+    const total=parts.reduce((sum,p)=>sum+p.value,0);
+    if(!total || !Number.isFinite(total)) return [];
+    let angle=0;
+    const slices=parts.map(part=>{
+      const start=angle;
+      angle+=tau*(part.value/total);
+      return {...part,start,end:angle};
+    });
+    return [{id:row.id,x,y,anchor:f.anchor,radius,inner,slices}];
+  });
+}
+
+export function chartAt(frame:MapFrame,point:XY,rows:readonly RegionChart[]=[]):ChartHit|undefined {
+  for(const c of charts(frame,rows).reverse()){
+    const dx=point.x-c.x,dy=point.y-c.y,d=Math.hypot(dx,dy);
+    if(d<c.inner || d>c.radius) continue;
+    const angle=(Math.atan2(dx,-dy)+tau)%tau;
+    const part=c.slices.find(s=>angle>=s.start&&angle<s.end);
+    if(part) return {regionId:c.id,partId:part.id,value:part.value};
+  }
+}
+
+export function chartSvg(frame:MapFrame,rows:readonly RegionChart[]=[]) {
+  const all=charts(frame,rows);
+  const links=all.map(c=>`<path d="M${c.anchor.x} ${c.anchor.y}L${c.x} ${c.y}" stroke="#354d69" stroke-width="1.5"/>`);
+  const arcs=all.flatMap(c=>{
+    const at=(a:number,r:number)=>[c.x+r*Math.sin(a),c.y-r*Math.cos(a)].join(' ');
+    const arc=(a:number,b:number,r:number,dir:number)=>[(a+b)/2,b].map(end=>
+      'A'+r+' '+r+' 0 0 '+dir+' '+at(end,r)).join('');
+    return c.slices.map(s=>{
+      const outer='M'+at(s.start,c.radius)+arc(s.start,s.end,c.radius,1);
+      const inner='L'+at(s.end,c.inner)+(c.inner?arc(s.end,s.start,c.inner,0):'');
+      return `<path d="${outer+inner}Z" fill="${s.color}" stroke="#ffffff" stroke-width="1"/>`;
+    });
+  });
+  return links.concat(arcs).join('');
+}
