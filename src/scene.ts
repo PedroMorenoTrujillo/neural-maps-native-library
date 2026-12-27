@@ -1,16 +1,26 @@
 import {
+  hitTestArea, getAreaFeature, type PreparedAreaLayer,
+  fitMapBounds, getClusterBounds, getMapRoute, hitTestRoute, type PreparedRouteLayer,
   describeColorScale, getMapFeature, getMapPoint, hitTestMap, hitTestPoint, planMap, pointSymbolPath,
   type PreparedPointLayer, type PlannedPoint, visibleMapFeatures, withMapCamera, zoomCamera,
   type ColorScale, type MapCamera, type MapDatum, type MapFrame,
   type MapResult, type PreparedMap, type XY,
 } from '@neural-maps/core';
+import {routeSvg} from './routes.js';
 
 export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller';
-export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; layerId: string; id: string};
+export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; layerId: string; id: string}
+  | {kind: 'area'; layerId: string; id: string}
+  | {kind: 'route'; layerId: string; id: string};
 
 export interface NativeMapData {
   projection?: NativeProjection;
   pointLayers?: readonly PreparedPointLayer[];
+  routeLayers?: readonly PreparedRouteLayer[];
+  areaLayers?: readonly PreparedAreaLayer[];
+  /** A single Core axis covering the base and all area layers. */
+  sharedScale?: ColorScale;
+  maxZoom?: number;
   title: string;
   map: PreparedMap;
   data: readonly MapDatum[];
@@ -21,6 +31,7 @@ export interface NativeMapData {
 
 export type NativeMapSelection = NativeMapTarget & {
   colorValue?: number | null;
+  memberIds?: readonly string[];
   name: string;
   value: number | null;
   path: readonly string[];
@@ -39,8 +50,12 @@ export function home(): ViewState {
 
 export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = []) {
   const result = planMap(data.map, {
-    pointLayers: data.pointLayers, hiddenColorClasses: {regions: hidden},
-    width, height, padding: 14, zoomLimits: [1, 12],
+    areaLayers: data.areaLayers,
+    colorAxes: data.sharedScale ? [{
+      id: 'shared', regions: true, layers: data.areaLayers?.map(l => l.id) ?? [], scale: data.sharedScale,
+    }] : undefined,
+    routeLayers: data.routeLayers, pointLayers: data.pointLayers, hiddenColorClasses: {regions: hidden},
+    width, height, padding: 14, zoomLimits: [1, data.maxZoom ?? 12],
     projection: data.map.coordinateSpace === 'planar' ? 'planar'
       : {name: data.projection ?? 'equirectangular', rotation: [0, 0, roll]},
     regionNames: data.names, data: [...data.data],
@@ -60,7 +75,9 @@ export function viewport(base: MapResult<MapFrame>, camera: MapCamera) {
 }
 
 export function zoom(frame: MapFrame, factor: number, anchor?: XY) {
-  return zoomCamera(frame, factor, anchor);
+  const camera = zoomCamera(frame, factor, anchor);
+  // At the home scale a one-finger drag belongs to the page. Never strand a panned map there.
+  return camera.zoom === 1 ? home().camera : camera;
 }
 
 export function regionAt(frame: MapFrame, point: XY) {
@@ -70,24 +87,45 @@ export function regionAt(frame: MapFrame, point: XY) {
 export function targetAt(frame: MapFrame, point: XY): NativeMapTarget | undefined {
   const marker = hitTestPoint(frame, point.x, point.y, 0);
   if (marker) return {kind: 'point', id: marker.id, layerId: marker.layerId};
+  const route = hitTestRoute(frame, point.x, point.y, 0);
+  if (route) return {kind: 'route', layerId: route.layerId, id: route.id};
+  const area = hitTestArea(frame, point.x, point.y, undefined, 0);
+  if (area) return {kind: 'area', layerId: area.layerId, id: area.feature.id};
   const id = regionAt(frame, point);
   return id === undefined ? undefined : {kind: 'region', id};
 }
 
 export function describe(frame: MapFrame, target: NativeMapTarget, path: readonly string[]): NativeMapSelection | undefined {
+  if (target.kind === 'area') {
+    const feature = getAreaFeature(frame, target.layerId, target.id)?.feature;
+    return feature && {...target, name: feature.name, value: feature.value, path};
+  }
+  if (target.kind === 'route') {
+    const r = getMapRoute(frame, target.layerId, target.id);
+    return r && {...target, name: r.name, value: r.value, colorValue: r.colorValue, path};
+  }
   if (target.kind === 'point') {
     const p = getMapPoint(frame, target.layerId, target.id);
-    return p && {...target, name: p.name, value: p.value, colorValue: p.colorValue, path};
+    return p && {...target, name: p.name, value: p.value, colorValue: p.colorValue, memberIds: p.count > 1 ? p.memberIds : undefined, path};
   }
   const r = getMapFeature(frame, target.id);
   if (!r || r.classHidden) return undefined;
   return {...target, name: r.name, value: r.value, path};
 }
 
+export function clusterCamera(frame: MapFrame, layerId: string, id: string) {
+  const bounds = getClusterBounds(frame, layerId, id);
+  if (!bounds) return undefined;
+  const fitted = fitMapBounds(frame, bounds, {space: 'pixels', padding: 28});
+  return fitted.status === 'ok' ? fitted.value : undefined;
+}
+
 export function legend(data: NativeMapData) {
-  const values = data.data.flatMap(d => d.value === null ? [] : [d.value]);
-  if (!data.scale && !values.length) return undefined;
-  const result = describeColorScale(data.scale, values, {tickCount: 4});
+  const rows = data.sharedScale ? [...data.data, ...(data.areaLayers ?? []).flatMap(l => l.values)] : data.data;
+  const values = rows.flatMap(d => d.value === null ? [] : [d.value]);
+  const scale = data.sharedScale ?? data.scale;
+  if (!scale && !values.length) return undefined;
+  const result = describeColorScale(scale, values, {tickCount: 4});
   return result.status === 'ok' ? result.value : undefined;
 }
 
@@ -109,7 +147,31 @@ function foreground(frame: MapFrame, target?: NativeMapTarget) {
     const edge = region?.boundaryPath ?? region?.path;
     if (edge) parts.push(`<path d="${edge}" fill="none" stroke="#f59e0b" stroke-width="3"/>`);
   }
+  for (const layer of frame.areaLayers) {
+    const style = layer.style;
+    const dash = style.dash.length ? ` stroke-dasharray="${style.dash.join(' ')}"` : '';
+    for (const base of layer.features) {
+      // Core's collection is in layout space. Its accessor applies the current camera.
+      const area = getAreaFeature(frame, layer.id, base.id)?.feature;
+      if (!area?.path || area.classHidden) continue;
+      const active = target?.kind === 'area' && target.layerId === layer.id && target.id === area.id;
+      parts.push(`<path d="${area.path}" fill="${area.color}" fill-rule="evenodd" fill-opacity="${style.opacity}"/>`);
+      const edge = area.boundaryPath ?? area.path;
+      if (edge) parts.push(`<path d="${edge}" fill="none" stroke="${active ? '#091d38' : style.stroke}" stroke-width="${active ? 2 : style.strokeWidth}"${dash}/>`);
+    }
+  }
+  for (const layer of frame.routeLayers) {
+    for (const route of layer.routes) {
+      parts.push(routeSvg(route, target?.kind === 'route' && target.layerId === layer.id && target.id === route.id));
+    }
+  }
   for (const layer of frame.pointLayers) {
+    for (const point of layer.points) {
+      const anchor = point.clusterAnchor;
+      if (anchor && (point.clusterOffset?.x || point.clusterOffset?.y)) {
+        parts.push(`<path d="M${anchor.x},${anchor.y}L${point.x},${point.y}" fill="none" stroke="#516878" stroke-width="1"/>`);
+      }
+    }
     for (const point of layer.points) {
       parts.push(markerPath(point, target?.kind === 'point' && target.layerId === layer.id && target.id === point.id));
     }

@@ -47,12 +47,34 @@ function cities(map: PreparedMap): NativeMapData {
 }
 ```
 
-targetAt(frame, {x,y}) devuelve una región o un punto identificado por layerId e id. La selección da prioridad a la huella exacta del símbolo, sin tolerancia adicional. El puntero previsualiza donde el sistema lo permite. Solo una selección explícita emite selected. La cámara aplica viewTransform de Core a la base, con una capa independiente para símbolos y resaltado. Con más de 5000 vértices el giro muestra el ángulo y reproyecta al terminar el gesto.
+targetAt(frame, {x,y}) devuelve un elemento de región, área, ruta o punto identificado por layerId e id. La selección da prioridad a la huella exacta del símbolo, sin tolerancia adicional. El puntero previsualiza donde el sistema lo permite. Solo una selección explícita emite selected. La cámara aplica viewTransform de Core a la base, con una capa independiente para símbolos y resaltado. Con más de 5000 vértices el giro muestra el ángulo y reproyecta al terminar el gesto.
 
-targetAt(frame, {x,y}) returns a region or a point keyed by layerId and id. Exact symbol hits take precedence over polygons with zero additional tolerance. Hover previews on supporting platforms. Explicit selection emits selected. Camera changes apply Core's viewTransform to the base while symbols and highlights use a separate overlay. Above 5000 vertices, rotation previews the angle and reprojects on release.
+targetAt(frame, {x,y}) returns a region, area, route or point keyed by layerId and id. Exact symbol hits take precedence over polygons with zero additional tolerance. Hover previews on supporting platforms. Explicit selection emits selected. Camera changes apply Core's viewTransform to the base while symbols and highlights use a separate overlay. Above 5000 vertices, rotation previews the angle and reprojects on release.
+
+## Rutas, áreas y agrupaciones · Routes, areas and clusters
+
+- **ES**. Entrega capas validadas por Core en routeLayers y areaLayers. prepareRouteLayer conserva tramos separados al cruzar el antimeridiano. prepareFlowLayer proporciona curvas, puntas y cintas. Para celdas, usa prepareGeoHeatmapLayer. sharedScale unifica el dominio de regiones y áreas mediante el eje de Core. El orden de selección es punto, ruta, área y región. El evento incluye kind e id y, para capas, layerId.
+- **EN**. Pass validated Core layers via routeLayers and areaLayers. prepareRouteLayer preserves antimeridian splits. prepareFlowLayer provides curves, arrows and ribbons. Use prepareGeoHeatmapLayer for cells. sharedScale binds regions and areas to one Core color axis. Picking checks points, routes, areas, then regions. Selection includes kind, id and layerId for layered items.
+
+```ts
+import {prepareRouteLayer, type PreparedMap} from '@neural-maps/core';
+import type {NativeMapData} from '@neural-maps/native';
+
+function crossings(map: PreparedMap): NativeMapData {
+  const result = prepareRouteLayer([
+    {id: 'pacific', coordinates: [[165, 37], [-165, 40]]},
+  ], {id: 'routes', width: 3, color: '#14579a'});
+  if (result.status === 'invalid') throw Error(result.diagnostic.message);
+  return {map, title: 'Pacific', data: [], routeLayers: [result.value]};
+}
+```
+
+Las capas de puntos con cluster.enabled exponen memberIds, registros originales y ajuste al grupo. Usa allowOverlap: false para que Core desplace los símbolos solapados. Al cambiar la cámara se invalida la selección de grupo porque los identificadores de celda pueden reutilizarse. El zoom máximo predeterminado es 12. Configura maxZoom en los datos y height en el componente si necesitas otra altura. La altura automática se adapta al ancho entre 232 y 420 puntos.
+
+Point layers with cluster.enabled expose memberIds, source records and a zoom-to-group control. Use allowOverlap: false for Core collision placement. Camera changes clear the selected group because grid identifiers may be reused. maxZoom defaults to 12. The component height input overrides automatic sizing between 232 and 420 points.
 
 ## Scope · Alcance
 
-Small point layers only. Every visible marker gets a button. Image symbols, dense layers, clustering UI and device validation are pending. Unsupported image layers produce an invalid layout. No datasets are bundled.
+Use small foreground layers. Accessible controls list each visible item. Dense virtualization, image symbols, path labels and device testing remain pending. The SVG export contains geometry only. No datasets are bundled.
 
-Capas de puntos pequeñas. Cada marcador visible tiene un botón. Quedan pendientes símbolos de imagen, capas densas, interfaz de agrupaciones y validación en dispositivos. Las capas de imágenes devuelven un resultado inválido. El SDK no incorpora cartografía.
+Usa capas pequeñas. Los controles accesibles enumeran los elementos visibles. Faltan virtualización de grandes volúmenes, imágenes, etiquetas sobre trazados y validación en dispositivos. La exportación SVG incluye solo geometría. El SDK no incorpora cartografía.

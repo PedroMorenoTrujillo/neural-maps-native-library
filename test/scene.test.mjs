@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {preparePointLayer, getMapFeature, lonLatToPixel, prepareMap} from '@neural-maps/core';
-import {layout, viewport, regionAt, renderMapSvg, zoom, targetAt, renderBase, renderOverlay, legend} from '../dist/scene.js';
+import {prepareGeoHeatmapLayer, prepareRouteLayer, prepareFlowLayer, preparePointSymbol, preparePointLayer, getMapFeature, lonLatToPixel, prepareMap} from '@neural-maps/core';
+import {layout, viewport, regionAt, renderMapSvg, zoom, targetAt, renderBase, renderOverlay, legend, clusterCamera, describe} from '../dist/scene.js';
 
 function ok(result) {
   assert.equal(result.status, 'ok', JSON.stringify(result.diagnostic));
@@ -103,4 +103,69 @@ test('filtering by Core class removes the same polygon from drawing and picking'
   assert.equal(targetAt(filtered,point(filtered,4,0)),undefined);
   assert.doesNotMatch(renderBase(filtered),/#668899/);
   assert.equal(targetAt(filtered,point(filtered,-9,0)).id,'west');
+});
+
+test('line stroke and hollow marker preserve foreground order and apertures',()=>{
+  const symbol=ok(preparePointSymbol({path:'M-10 -10H10V10H-10Z M-5 -5H5V5H-5Z'}));
+  const ports=ok(preparePointLayer([{id:'east',coordinate:[4,0],symbol}],{id:'ports',radius:14}));
+  const lines=ok(prepareRouteLayer([{id:'east',coordinates:[[1,0],[7,0]]}],{id:'coast',width:4}));
+  const scene=ok(layout({...data,pointLayers:[ports],routeLayers:[lines]},360,240,0));
+  const {x,y}=point(scene,4,0);
+  assert.deepEqual(targetAt(scene,{x,y}),{kind:'route',id:'east',layerId:'coast'});
+  assert.equal(targetAt(scene,{x:x+7,y}).kind,'point');
+  assert.equal(targetAt(scene,{x,y:y+3}).kind,'region');
+  const svg=renderOverlay(scene);
+  assert.ok(svg.indexOf(scene.routeLayers[0].routes[0].path)<svg.indexOf('translate'));
+  assert.ok(svg.includes('fill-rule="evenodd"'));
+});
+
+test('Core curve, endpoints, ribbon and picking agree under zoom and roll',()=>{
+  for (const shape of ['stroke','ribbon']) {
+    const flows=ok(prepareFlowLayer([{id:'arc',from:[-6,1],to:[4,-1],weight:7}],
+      {id:'trade',arrow:true,curvature:0.25,body:{shape}}));
+    const base=ok(layout({...data,routeLayers:[flows]},480,300,18));
+    const scene=ok(viewport({status:'ok',value:base},zoom(base,1.15)));
+    const route=scene.routeLayers[0].routes[0];
+    const c=route.curves[0],mid=k=>(c.start[k]+2*c.control[k]+c.end[k])/4;
+    const target=targetAt(scene,{x:mid('x'),y:mid('y')});
+    assert.deepEqual(target,{kind:'route',id:'arc',layerId:'trade'});
+    assert.equal(describe(scene,target,[]).value,7);
+    const svg=renderMapSvg(scene,target);
+    assert.ok(svg.includes(route.endMarker.path));
+    assert.ok(svg.includes(shape==='stroke'?route.path:route.body.parts[0].fillPath));
+    assert.ok(svg.includes('#d97706'));
+  }
+});
+
+test('cluster camera retains coincident originals and respects the maximum',()=>{
+  const layer=ok(preparePointLayer(['a','b'].map(id=>({id,coordinate:[4,0]})),
+    {id:'sites',cluster:{enabled:true,algorithm:'grid',minPoints:2}}));
+  const scene=ok(layout({...data,pointLayers:[layer],maxZoom:5},380,240,0));
+  const group=scene.pointLayers[0].points[0];
+  assert.deepEqual(describe(scene,targetAt(scene,group),[]).memberIds,['a','b']);
+  const camera=clusterCamera(scene,'sites',group.id);
+  assert.equal(camera.zoom,5);
+  assert.equal(clusterCamera(scene,'sites','absent'),undefined);
+  const expanded=ok(viewport({status:'ok',value:scene},camera));
+  assert.deepEqual(expanded.pointLayers[0].points[0].memberIds,['a','b']);
+});
+
+test('shared axes and cell contours follow the camera before polygon picking',()=>{
+  const area=ok(prepareGeoHeatmapLayer([{id:'cell',coordinate:[4,0],value:68}],{
+    id:'cells',source:map.source,colSize:1,rowSize:1,
+  }));
+  const model={...data,areaLayers:[area],sharedScale:{domain:[0,100],colors:['#124455','#33aabb']}};
+  const base=ok(layout(model,360,240,0));
+  const frame=ok(viewport({status:'ok',value:base},{zoom:1.2,panX:15,panY:5}));
+  const target=targetAt(frame,point(frame,4,0));
+  assert.deepEqual(target,{kind:'area',layerId:'cells',id:'cell'});
+  assert.equal(describe(frame,target,[]).value,68);
+  assert.equal(targetAt(frame,point(frame,5,0)).kind,'region');
+  assert.deepEqual(legend(model).domain,[0,100]);
+  assert.ok(renderOverlay(frame,target).includes(frame.areaLayers[0].features[0].color));
+});
+
+test('returning to normal zoom also recenters the map for page scrolling',()=>{
+  const moved=ok(viewport({status:'ok',value:frame},{zoom:2,panX:45,panY:-52}));
+  assert.deepEqual(zoom(moved,0.2,{x:10,y:15}),{zoom:1,panX:0,panY:0});
 });

@@ -6,9 +6,9 @@ import {NativeGesture} from '@ng-native/components/gestures';
 import {Accessibility} from '@ng-native/device';
 import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
-import {type MapCamera, type MapFrame} from '@neural-maps/core';
+import {describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
-  describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, targetAt, viewport, zoom,
+  clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, targetAt, viewport, zoom,
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
@@ -23,7 +23,7 @@ interface Level {
   imports: [View, Text, Pressable, NativeGesture, NgIcon],
   template: `
     <text class="title" accessibilityRole="header">{{level().data.title}}</text>
-    <view class="plot" testID="map-plot" (layout)="measure($event)"
+    <view class="plot" testID="map-plot" [style.height]="plotHeight()" (layout)="measure($event)"
           [gesture]="gestures()" [collapsable]="false">
       @if (frame(); as scene) {
         <view class="drawing" pointerEvents="none" [accessible]="false"
@@ -34,6 +34,10 @@ interface Level {
             <ng-icon class="drawing" [svg]="baseSvg()"/>
           </view>
           @if (overlay(); as drawing) { <ng-icon class="drawing" [svg]="drawing"/> }
+          @for (group of groups(); track group) {
+            <text class="count" [style.left]="group.x-18" [style.top]="group.y-9"
+              [allowFontScaling]="false">{{group.count}}</text>
+          }
         </view>
         @if (pendingRoll() !== undefined) {
           <text class="angle" testID="map-angle" pointerEvents="none">{{format(pendingRoll() ?? 0)}}°</text>
@@ -44,9 +48,11 @@ interface Level {
     </view>
     @if (frame(); as scene) {
       <view class="row">
-        <pressable class="control" accessibilityRole="button" testID="map-out"
+        <pressable class="control" accessibilityRole="button" testID="map-out" [disabled]="scene.camera.zoom <= scene.cameraLimits[0]"
+          [accessibilityState]="{disabled:scene.camera.zoom <= scene.cameraLimits[0]}"
           [accessibilityLabel]="en() ? 'Zoom out' : 'Alejar'" (press)="magnify(0.5)"><text>−</text></pressable>
-        <pressable class="control" accessibilityRole="button" testID="map-in"
+        <pressable class="control" accessibilityRole="button" testID="map-in" [disabled]="scene.camera.zoom >= scene.cameraLimits[1]"
+          [accessibilityState]="{disabled:scene.camera.zoom >= scene.cameraLimits[1]}"
           [accessibilityLabel]="en() ? 'Zoom in' : 'Ampliar'" (press)="magnify(2)"><text>+</text></pressable>
         @if (scene.coordinateSpace === 'geographic') {
           <pressable class="control" accessibilityRole="button" testID="map-rotate"
@@ -56,7 +62,23 @@ interface Level {
           (press)="reset()"><text>{{en() ? 'Reset' : 'Restablecer'}}</text></pressable>
       </view>
       @if (preview(); as item) {
-        <text class="tooltip" testID="map-tooltip" accessibilityLiveRegion="polite">{{item.name}} · {{item.value ?? '—'}}{{item.colorValue != null ? ' · '+item.colorValue : ''}}</text>
+        <text class="tooltip" testID="map-tooltip" accessibilityLiveRegion="polite">{{item.memberIds ? groupName(item.memberIds.length) : item.name}}{{item.value != null ? ' · '+format(item.value) : ''}}{{item.colorValue != null ? ' · '+format(item.colorValue) : ''}}</text>
+        @if (item.memberIds && !hover()) {
+          <view class="row">
+            <pressable class="control" accessibilityRole="button" testID="map-expand" (press)="expand()">
+              <text>{{en() ? 'Zoom to group' : 'Ampliar grupo'}}</text>
+            </pressable>
+            <pressable class="control" accessibilityRole="button" testID="map-members"
+              [accessibilityState]="{expanded:membersOpen()}" (press)="toggleMembers()">
+              <text>{{en() ? 'Records' : 'Registros'}} · {{item.memberIds.length}}</text>
+            </pressable>
+          </view>
+          @if (membersOpen()) {
+            @for (member of members(); track member.id) {
+              <text [testID]="'map-member-'+member.id">{{member.name ?? member.id}} · {{member.value ?? '—'}}</text>
+            }
+          }
+        }
         @if (!hover() && item.kind === 'region' && level().data.children?.has(item.id)) {
           <pressable class="control" testID="map-enter" accessibilityRole="button"
             (press)="enter()"><text>{{en() ? 'Explore' : 'Explorar'}} {{item.name}}</text></pressable>
@@ -85,15 +107,70 @@ interface Level {
           }
         </view>
       }
+      @for (layer of scene.areaLayers; track layer.id) {
+        <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
+        @if (areaScales().get(layer.id); as areaScale) {
+          <view class="row" [testID]="'map-scale-'+layer.id">
+            @for (tick of areaScale.ticks; track tick.offset) {
+              <view class="tick"><view class="swatch" [style.backgroundColor]="tick.color"/>
+                <text>{{format(tick.value)}}</text></view>
+            }
+          </view>
+        }
+        <view class="row">
+          @for (area of layer.features; track area.id) {
+            <pressable class="key" accessibilityRole="button" [testID]="'map-area-'+layer.id+'-'+area.id"
+              [accessibilityState]="{selected:active('area',layer.id,area.id)}"
+              (press)="choose({kind:'area',layerId:layer.id,id:area.id})">
+              <view class="swatch" [style.backgroundColor]="area.color"/>
+              <text class="label">{{area.name}} · {{area.value ?? '—'}}</text>
+            </pressable>
+          }
+        </view>
+      }
+      @for (layer of scene.routeLayers; track layer.id) {
+        <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
+        <view class="row">
+          @for (route of layer.routes; track route.id) {
+            <pressable class="key" accessibilityRole="button" [testID]="'map-route-'+layer.id+'-'+route.id"
+              [accessibilityState]="{selected:active('route',layer.id,route.id)}"
+              (press)="choose({kind:'route',layerId:layer.id,id:route.id})">
+              <view class="swatch" [style.backgroundColor]="route.color"/>
+              <text class="label">{{route.name}}{{route.value != null ? ' · '+format(route.value) : ''}}</text>
+            </pressable>
+          }
+        </view>
+      }
       @for (layer of scene.pointLayers; track layer.id) {
         <text class="subtitle">{{layer.name}} · {{layer.visibleCount}} / {{layer.totalCount}}</text>
+        @if (references().get(layer.id); as reference) {
+          <view class="row" [testID]="'map-size-'+layer.id">
+            @for (tick of reference.sizes; track tick.value) {
+              <view class="tick">
+                <view [style.width]="tick.radius*2" [style.height]="tick.radius*2"
+                  [style.borderRadius]="tick.radius" [style.backgroundColor]="tick.color"/>
+                <text>{{format(tick.value)}}</text>
+              </view>
+            }
+          </view>
+          @if (reference.colors.length) {
+            <view class="row" [testID]="'map-colors-'+layer.id">
+              @for (tick of reference.colors; track tick.offset) {
+                <view class="tick">
+                  <view class="swatch" [style.backgroundColor]="tick.color"/>
+                  <text>{{format(tick.value)}}</text>
+                </view>
+              }
+            </view>
+          }
+        }
         <view class="row">
           @for (point of layer.points; track point.id) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-point-'+layer.id+'-'+point.id"
-              [accessibilityState]="{selected: pointActive(layer.id,point.id)}"
+              [accessibilityState]="{selected: active('point',layer.id,point.id)}"
               (press)="choose({kind:'point', layerId:layer.id, id:point.id})">
               <view class="swatch" [style.backgroundColor]="point.color"/>
-              <text>{{point.name}}{{point.value != null ? ' · '+point.value : ''}}{{point.colorValue != null ? ' · '+point.colorValue : ''}}</text>
+              <text class="label">{{point.count>1 ? groupName(point.count) : point.name}}{{point.value != null ? ' · '+point.value : ''}}{{point.colorValue != null ? ' · '+point.colorValue : ''}}</text>
             </pressable>
           }
         </view>
@@ -114,7 +191,7 @@ interface Level {
             [accessibilityLabel]="region.name+' '+(region.value ?? (en() ? 'No data' : 'Sin datos'))"
             (press)="select(region.id)">
             <view class="swatch" [style.backgroundColor]="region.color"/>
-            <text>{{region.name}} · {{region.value ?? '—'}}</text>
+            <text class="label">{{region.name}}{{region.value != null ? ' · '+format(region.value) : ''}}</text>
           </pressable>
         }
       </view>
@@ -125,7 +202,9 @@ interface Level {
     :host { width: 100%; gap: 12px; }
     text { font-size: 15px; color: #16344a; }
     .title { font-size: 23px; font-weight: 700; }
-    .plot { height: 276px; width: 100%; overflow: hidden; background-color: #e6f4f7; border-radius: 16px; }
+    .label { flex-shrink: 1; }
+    .count { position: absolute; width: 36px; height: 18px; text-align: center; line-height: 18px; font-size: 12px; color: #ffffff; font-weight: 700; }
+    .plot { width: 100%; overflow: hidden; background-color: #e6f4f7; border-radius: 16px; }
     .angle { position: absolute; left: 12px; top: 12px; background-color: #ffffff; padding: 8px; border-radius: 8px; }
     .layer { position: absolute; }
     .subtitle { font-weight: 600; }
@@ -134,7 +213,7 @@ interface Level {
     .row { flex-direction: row; flex-wrap: wrap; gap: 8px; }
     .key, .control { flex-direction: row; gap: 8px; align-items: center; justify-content: center;
       min-height: 48px; min-width: 48px; padding: 10px; border-radius: 12px; background-color: #e9eef4; }
-    .key { background-color: #f2f6f7; }
+    .key { max-width: 100%; background-color: #f2f6f7; }
     .swatch { width: 14px; height: 14px; border-radius: 4px; }
     .tooltip { padding: 12px; background-color: #123249; color: #ffffff; border-radius: 8px; }
     .source { font-size: 13px; color: #506374; }
@@ -146,6 +225,12 @@ export class NativeMap {
   readonly selected = output<NativeMapSelection | undefined>();
   protected readonly en = computed(() => this.locale() === 'en');
   protected readonly size = signal<{width: number; height: number} | undefined>(undefined);
+  readonly height = input<number>();
+  protected readonly plotHeight = computed(() => {
+    const override = this.height();
+    if (override !== undefined && Number.isFinite(override)) return Math.max(120, override);
+    return Math.max(232, Math.min(420, Math.round((this.size()?.width ?? 368)*0.75)));
+  });
   private readonly levels = linkedSignal<Level[]>(() => [{data: this.data(), path: [], view: home()}]);
   protected readonly level = computed(() => this.levels().at(-1)!);
   private readonly source = computed(() => this.level().data);
@@ -196,9 +281,56 @@ export class NativeMap {
     this.page.update(page => Math.max(0, Math.min(this.pageCount()-1, page+delta)));
   }
 
-  protected pointActive(layer: string, id: string) {
+  protected readonly groups = computed(() =>
+    this.frame()?.pointLayers.flatMap(layer => layer.points.filter(point => point.count > 1 && point.clusterLabel !== false)) ?? []);
+  protected groupName(count: number) {
+    return this.en() ? count+' points' : count+' puntos';
+  }
+
+  protected readonly areaScales = computed(() => {
+    const data = this.source();
+    return new Map((data.sharedScale ? [] : data.areaLayers ?? []).map(layer => {
+      const values = layer.values.flatMap(d => d.value === null ? [] : [d.value]);
+      const result = describeColorScale(layer.colorScale, values, {tickCount: 4});
+      return [layer.id, result.status === 'ok' ? result.value : undefined] as const;
+    }));
+  });
+
+  protected readonly references = computed(() => {
+    const size = this.size();
+    return new Map((this.source().pointLayers ?? []).filter(layer => layer.type === 'bubble').map(layer => {
+      const sizes = describeBubbleScale(layer, {...size, tickCount: 3});
+      const colors = layer.colorScale && describeColorScale(
+        {...layer.colorScale, domain:layer.colorScale.domain ?? layer.colorDomain}, [], {tickCount: 4});
+      return [layer.id, {
+        sizes: sizes.status === 'ok' ? sizes.value.ticks : [],
+        colors: colors?.status === 'ok' ? colors.value.ticks : [],
+      }] as const;
+    }));
+  });
+
+  protected readonly membersOpen = linkedSignal(() => { this.level().view.selected; return false; });
+  protected toggleMembers() { this.membersOpen.update(value => !value); }
+  protected readonly members = computed(() => {
+    const selected = this.selection();
+    if (selected?.kind !== 'point' || !selected.memberIds) return [];
+    const layer = this.source().pointLayers?.find(p => p.id === selected.layerId);
+    if (!layer) return [];
+    return selected.memberIds.flatMap(id => getPreparedPoint(layer,id) ?? []);
+  });
+
+  protected expand() {
+    const frame = this.frame(), selected = this.selection();
+    if (!frame || selected?.kind !== 'point' || !selected.memberIds) return;
+    const camera = clusterCamera(frame, selected.layerId, selected.id);
+    if (!camera) return;
+    this.stop();
+    this.update({camera});
+  }
+
+  protected active(kind: 'point' | 'route' | 'area', layer: string, id: string) {
     const active = this.selection();
-    return active?.kind === 'point' && active.layerId === layer && active.id === id;
+    return active?.kind === kind && active.layerId === layer && active.id === id;
   }
 
   protected toggleClass(index: number) {
@@ -236,14 +368,22 @@ export class NativeMap {
 
   protected measure(event: LayoutEvent) {
     const {width, height} = event.nativeEvent.layout;
-    if (width > 0 && height > 0) this.size.set({width, height});
+    const previous = this.size();
+    if (!(width > 0 && height > 0) || (previous?.width === width && previous.height === height)) return;
+    if (previous && this.selection()?.memberIds) this.choose();
+    this.size.set({width, height});
   }
 
   private update(patch: Partial<ViewState>) {
+    // Core can reuse a grid cell ID for different members after a camera change.
+    const regroup = (patch.camera !== undefined || patch.roll !== undefined) &&
+      !Object.hasOwn(patch, 'selected') && this.selection()?.memberIds !== undefined;
+    if (regroup) patch = {...patch, selected: undefined};
     this.levels.update(stack => {
       const current = stack.at(-1)!;
       return [...stack.slice(0, -1), {...current, view: {...current.view, ...patch}}];
     });
+    if (regroup) this.selected.emit(undefined);
   }
 
   select(id?: string) {
