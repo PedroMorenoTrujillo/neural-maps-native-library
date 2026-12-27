@@ -434,7 +434,7 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
     .plane { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
     .inset-border { position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-color: #345367; border-width: 1px; }
     .subtitle { font-weight: 600; }
-    .tick { flex-direction: row; align-items: center; gap: 5px; align-self: center; }
+    .tick { min-width: 44px; min-height: 44px; flex-direction: row; align-items: center; gap: 5px; align-self: center; }
     .drawing { width: 100%; height: 100%; }
     .row { flex-direction: row; flex-wrap: wrap; gap: 8px; }
     .key, .control { flex-direction: row; gap: 8px; align-items: center; justify-content: center;
