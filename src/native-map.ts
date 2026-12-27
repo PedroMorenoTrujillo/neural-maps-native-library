@@ -398,6 +398,35 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
           }
         </view>
       }
+      @for (key of insetKeys();track key.id) {
+        <text class="subtitle" accessibilityRole="header" [testID]="'map-inset-title-'+key.id">{{key.title}}</text>
+        @if (key.pages>1) {
+          <view class="row">
+            @for (step of [-1,1];track step) {
+              <pressable class="control" accessibilityRole="button"
+                [testID]="(step>0?'map-inset-next-':'map-inset-prev-')+key.id"
+                [accessibilityLabel]="key.title+' · '+(step>0?(en()?'Next':'Siguiente'):(en()?'Previous':'Anterior'))"
+                [disabled]="key.page+step<0 || key.page+step>=key.pages"
+                (press)="pageInset(key.id,key.page+step,key.pages)">
+                <text>{{step>0?(en()?'Next':'Siguiente'):(en()?'Previous':'Anterior')}}</text>
+              </pressable>
+            }
+            <text class="tick" accessibilityLiveRegion="polite">{{key.page+1}} / {{key.pages}}</text>
+          </view>
+        }
+        <view class="row">
+          @for (region of key.rows;track region.id) {
+            <pressable class="key" accessibilityRole="button" [testID]="'map-inset-key-'+key.id+'-'+region.id"
+              [disabled]="!selectable('region',undefined,region.id)"
+              [accessibilityState]="{selected:activeRegion(region.id,key.id),disabled:!selectable('region',undefined,region.id)}"
+              [accessibilityLabel]="(key.name===region.name&&!source().formatRegion?(en()?'Inset map':'Recuadro'):key.title)+' · '+regionText(region.id,region.name,region.value,true)"
+              (press)="select(region.id,key.id)">
+              <view class="swatch" [style.backgroundColor]="region.color"/>
+              <text class="label">{{regionText(region.id,region.name,region.value)}}</text>
+            </pressable>
+          }
+        </view>
+      }
       @if (linkedRegions().length) {
         <text class="subtitle" accessibilityRole="header">{{en()?'Available detail':'Detalle disponible'}}</text>
         <view class="row">
@@ -896,6 +925,22 @@ export class NativeMap {
     const frame = this.frame();
     return frame ? renderOverlay(frame, this.preview(), this.positions(), this.source().images, this.surface()?.id,this.liveDecorations()) : '';
   });
+  private readonly insetPages=linkedSignal(()=>{this.source();this.hidden();return new Map<string,number>();});
+  protected readonly insetKeys=computed(()=>{
+    const source=this.source();
+    if(!source.showInsetLegend||source.showLegend===false||source.trackRegions===false)return [];
+    return this.frame()?.insets.flatMap(({id,name,frame})=>{
+      // Core already applied the inset mask and the map's scale. Never rescale a subset.
+      const rows=frame.baseFeatures.filter(r=>r.bounds&&!r.classHidden);
+      if(!rows.length)return [];
+      const pages=Math.ceil(rows.length/8);
+      const page=Math.min(this.insetPages().get(id)??0,pages-1);
+      return [{id,name,title:(this.en()?'Inset map · ':'Recuadro · ')+name,page,pages,rows:rows.slice(page*8,page*8+8)}];
+    })??[];
+  });
+  protected pageInset(id:string,page:number,pages:number){
+    if(page>=0&&page<pages)this.insetPages.update(current=>new Map(current).set(id,page));
+  }
   private readonly available = computed(() => {
     const result = this.base();
     if (result?.status !== 'ok' || this.source().trackRegions===false) return [];
@@ -980,10 +1025,11 @@ export class NativeMap {
     else this.moveCamera(frame.camera,next,frame);
   }
 
-  protected activeRegion(id:string) {
+  protected activeRegion(id:string,viewId?:string) {
+    const matches=(target?:NativeMapTarget)=>target?.kind==='region'&&target.id===id&&
+      (viewId===undefined||target.viewId===undefined||viewId===target.viewId);
     const set=this.decorations().highlights;
-    return set?set.some(t=>t.kind==='region'&&t.id===id):
-      this.selection()?.kind==='region'&&this.selection()?.id===id;
+    return set?set.some(matches):matches(this.selection());
   }
   protected active(kind: 'tile' | 'point' | 'route' | 'area', layer: string, id: string) {
     const set=this.decorations().highlights;

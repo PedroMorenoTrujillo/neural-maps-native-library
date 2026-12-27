@@ -749,3 +749,47 @@ test('SVG item states respect class, layer and item priorities without allowing 
   assert.ok(renderMapSvg(f,target,{...options,hoveredItem:target}).includes('#553388'));
   assert.ok(renderMapSvg(f,target,{...options,layerOrder:[{target:{kind:'point',layerId:'ports'},zIndex:4}]}).includes('#993366'));
 });
+
+test('globe painting preserves all vertices, holes and the order of overlapping regions',()=>{
+  const geometry=[
+    [ring(-55,-12,-29,12),ring(-47,-5,-37,5).reverse()],
+    [ring(21,-10,46,10)],
+    [ring(-9,-7,4,7)],
+    [ring(32,-4,52,4)],
+  ];
+  const prepared=ok(prepareMap({type:'FeatureCollection',features:geometry.map((coordinates,i)=>({
+    type:'Feature',id:String(i),properties:{name:'Shape '+i},geometry:{type:'Polygon',coordinates},
+  }))},{source:map.source}));
+  const config={...data,map:prepared,projection:'orthographic',globeCenter:[0,0],
+    data:geometry.map((_,i)=>({featureId:String(i),value:i===1?9:1}))};
+  const f=ok(layout(config,440,350,0));
+  const svg=renderBase(f);
+  const shapes=f.baseFeatures.map(r=>r.path);
+  const runs=[...svg.matchAll(/<path fill-rule="evenodd" d="([^"]+)"/g)].map(m=>m[1]);
+  assert.deepEqual(runs.flatMap(d=>d.split(' ')).sort(),shapes.flatMap(d=>d.split(' ')).sort());
+  assert.ok(svg.indexOf(shapes[1])<svg.indexOf(shapes[3]));
+  assert.equal(regionAt(f,point(f,-42,0)),undefined);
+  assert.equal(regionAt(f,point(f,-50,0)),'0');
+  assert.equal(regionAt(f,point(f,-1,0)),'2');
+  assert.equal(regionAt(f,point(f,49,0)),'3');
+  assert.equal(regionAt(f,point(f,37,0)),'3');
+  const exported=renderMapSvg(f,undefined,config);
+  assert.ok(exported.indexOf(shapes[1])<exported.indexOf(shapes[3]));
+  for(const path of shapes)assert.ok(exported.includes(path));
+});
+
+test('globe runs retain all visible vertices and never stroke the synthetic horizon',()=>{
+  for(const longitude of [-98.2,-90.5,-84.4,0,85.6,90.5,94.2]){
+    const f=ok(layout({...data,projection:'orthographic',globeCenter:[longitude,0]},420,360,0));
+    const svg=renderBase(f);
+    const fills=[...svg.matchAll(/<path fill-rule="evenodd" d="([^"]+)"/g)].flatMap(m=>m[1].split(' '));
+    const visible=f.baseFeatures.filter(r=>r.path);
+    assert.deepEqual(fills.sort(),visible.flatMap(r=>r.path.split(' ')).sort());
+    for(const region of visible){
+      if(region.boundaryPath!==undefined&&region.boundaryPath!==region.path){
+        assert.ok(svg.includes('d="'+region.path+'" fill="'+region.color+'"/>'));
+        if(region.boundaryPath)assert.ok(svg.includes('d="'+region.boundaryPath+'" fill="none"'));
+      }
+    }
+  }
+});

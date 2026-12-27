@@ -54,6 +54,8 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   annotationSources?: import('./exports.js').AnnotationSources;
   showLabels?: boolean;
   showLegend?: boolean;
+  /** Separate paged region keys per inset, using the map’s existing Core scale. */
+  showInsetLegend?: boolean;
   colorLegend?: import('./legends.js').ColorLegendOptions | false;
   bubbleLegend?: import('./legends.js').BubbleLegendOptions | false;
   formatValue?:(value:number)=>string;
