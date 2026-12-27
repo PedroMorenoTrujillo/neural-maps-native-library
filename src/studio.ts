@@ -52,7 +52,7 @@ export interface MapCaption {
   distance?:number;
   positions?:Parameters<typeof layoutLabels>[0][number]['positions'];
 }
-export interface NativeLabelOptions {
+export interface NativeLabelRule {
   enabled?:boolean;
   fontSize?:number;
   lineHeight?:number;
@@ -67,15 +67,28 @@ export interface NativeLabelOptions {
   distance?:number;
   priority?:number;
 }
-export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[],style?:NativeLabelOptions) {
-  if(style?.enabled===false)return [];
-  const fontSize=style?.fontSize && style.fontSize>=6 && style.fontSize<=128 ? style.fontSize : 11;
-  const lineHeight=style?.lineHeight && style.lineHeight>=fontSize && style.lineHeight<=256
-    ? style.lineHeight : Math.max(16,Math.ceil(fontSize*1.25));
+export interface NativeLabelOptions extends NativeLabelRule {
+  kinds?:Partial<Record<'region'|'point'|'bubble'|'cluster',NativeLabelRule|boolean>>;
+  layers?:Readonly<Record<string,NativeLabelRule|boolean>>;
+}
+function rule(row:NativeLabelRule|boolean|undefined) {
+  return typeof row==='boolean'?{enabled:row}:row;
+}
+export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[],options?:NativeLabelOptions) {
+  if(options?.enabled===false)return [];
   const candidates=rows.flatMap(row=>{
     const t=row.target;
     const point=t.kind==='region'?getMapFeature(frame,t.id)?.anchor:getMapPoint(frame,t.layerId,t.id);
     if(!point || !row.text) return [];
+    const kind=t.kind==='region'?'region':'count' in point && typeof point.count==='number' && point.count>1?
+      'cluster':frame.pointLayers.find(l=>l.id===t.layerId)?.type??'point';
+    const layer=t.kind==='point' && options?.layers && Object.hasOwn(options.layers,t.layerId)
+      ?rule(options.layers[t.layerId]):undefined;
+    const style=options && {...options,...rule(options.kinds?.[kind]),...layer};
+    if(style?.enabled===false)return [];
+    const fontSize=style?.fontSize && style.fontSize>=6 && style.fontSize<=128 ? style.fontSize : 11;
+    const lineHeight=style?.lineHeight && style.lineHeight>=fontSize && style.lineHeight<=256
+      ? style.lineHeight : Math.max(16,Math.ceil(fontSize*1.25));
     const offset=row.offset??style?.offset;
     const anchor={x:point.x+(offset?.x??0),y:point.y+(offset?.y??0)};
     const richText=row.richText??(style?{lines:[{runs:[{text:row.text,fontSize,

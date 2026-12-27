@@ -1,8 +1,9 @@
-import {tooltipContent,tooltipStyle} from './tooltip.js';
+import {formatTooltipBlock,sharedTooltip,tooltipStyle} from './tooltip.js';
+import {supportsGlobeMotion} from './globe-motion.js';
 import {insetPoint,insetSize} from './insets.js';
 import {insetSvg,resolveReference,type NativeItemReference} from './scene.js';
 import {constrainPan,doubleTapView,zoomFactor,limitClusterZoom} from './navigation.js';
-import {getMapFeature,getMapView,insetForCoordinate,mapInsetAt,withInsetCamera,type XY} from '@neural-maps/core';
+import {getMapFeature,getMapView,insetForCoordinate,pixelToProjected,pixelToSourceCoordinate,mapInsetAt,withInsetCamera,type XY} from '@neural-maps/core';
 import {ExportRegistry} from './export-layers.js';
 import {bubblePanels,colorPanels,panelById,legendMembers,type ColorLegendPage,type ColorLegendPanel,type ColorLegendRow} from './legends.js';
 import {annotationsJson,capturePng,legendSvg,type NativePngCapture} from './exports.js';
@@ -28,7 +29,7 @@ import {
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
-import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type NativeMapSnapshot, type ClassVisibility} from './state.js';
+import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type NativeMapSnapshot, type ClassVisibility} from './state.js';
 
 @Component({
   selector: 'neu-native-map',
@@ -201,8 +202,22 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
       </view>
       }
       @if (preview(); as item) {
-        @if (tipText();as text) {
-        <text class="tooltip" [style]="tipStyle()" testID="map-tooltip" accessibilityLiveRegion="polite">{{text}}</text>
+        @if (tipText();as block) {
+          @if (block.lines.length) {
+            <view class="tip-box" testID="map-tooltip" [accessible]="true" [accessibilityLabel]="block.text"
+              accessibilityLiveRegion="polite" [style]="{backgroundColor:tipStyle().backgroundColor,maxWidth:tipStyle().maxWidth}">
+              @for (line of block.lines;track $index) {
+                <view class="tip-line" [accessible]="false">
+                  @for (run of line;track $index) {
+                    <text testID="map-tip-run" [accessible]="false" [style]="{color:run.color??tipStyle().color,
+                      fontSize:run.fontSize,fontWeight:run.fontWeight,fontStyle:run.fontStyle}">{{run.text}}</text>
+                  }
+                </view>
+              }
+            </view>
+          } @else {
+            <text class="tooltip" [style]="tipStyle()" testID="map-tooltip" accessibilityLiveRegion="polite">{{block.text}}</text>
+          }
         }
         @if (item.memberIds && !hover()) {
           <view class="row">
@@ -441,6 +456,8 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
       min-height: 48px; min-width: 48px; padding: 10px; border-radius: 12px; background-color: #e9eef4; }
     .key { max-width: 100%; background-color: #f2f6f7; }
     .swatch { width: 14px; height: 14px; border-radius: 4px; }
+    .tip-box { padding: 12px; border-radius: 8px; }
+    .tip-line { flex-direction: row; flex-wrap: wrap; align-items: baseline; }
     .tooltip { padding: 12px; background-color: #123249; color: #ffffff; border-radius: 8px; }
     .source { font-size: 13px; color: #506374; }
   `,
@@ -456,7 +473,10 @@ export class NativeMap {
   private readonly events = new NativeEvents();
   readonly subscribe = this.events.subscribe.bind(this.events);
   private notify(event:NativeMapEventDetail) {
-    this.events.emit(event,()=>this.frame(),error=>this.eventError.emit(error));
+    this.events.emit(event,()=>this.frame(),error=>{
+      this.eventError.emit(error);
+      try { untracked(()=>this.source().onEventError?.(error)); } catch { /* An error listener must not block other listeners. */ }
+    });
   }
   /** A new focus animates the camera. Null requests the home view; undefined leaves it alone. */
   readonly focus = input<{center: Position; zoom: number} | null>();
@@ -539,12 +559,17 @@ export class NativeMap {
   hideTooltip() { this.tooltipHidden.set(true); }
   private readonly touchSelection=linkedSignal(()=>{this.source();return false;});
   protected readonly tipStyle=computed(()=>tooltipStyle(this.source().tooltip));
+  private readonly tipPixel=linkedSignal<XY|undefined>(()=>{this.frame();return undefined;});
   protected readonly tipText=computed(()=>{
     const item=this.preview(),options=this.source().tooltip;
     if(!item||this.tooltipHidden()||options?.enabled===false ||
        (this.touchSelection()&&!this.hover()&&options?.touch===false) ||
        !allows(this.source().interaction,item,'tooltip'))return;
-    return tooltipContent(item,options,()=>this.tooltip(item),error=>this.eventError.emit(error));
+    const pixel=this.tipPixel(),frame=this.frame();
+    const shared=options?.shared&&pixel&&frame?sharedTooltip(frame,pixel,
+      options.shared===true?{}:options.shared,this.source().interaction,this.source().trackRegions!==false):undefined;
+    if(options?.shared&&pixel&&!shared)return;
+    return formatTooltipBlock(item,options,()=>this.tooltip(item),error=>this.eventError.emit(error),shared,this.formatData);
   });
   protected selectable(kind:NativeMapTarget['kind'],layerId?:string) {
     return allows(this.source().interaction,{kind,layerId},'selection');
@@ -658,10 +683,10 @@ export class NativeMap {
         .onEnd((e,ok)=>{
           if(state.multi||e.numberOfPointers>1)return;
           const frame=map.frame(),point=screen(e);
-          if(ok && point && frame)map.choose(targetAt(frame,point,undefined,map.source()),true);
+          if(ok && point && frame)map.choose(targetAt(frame,point,undefined,map.source()),true,point);
         })),
       Gesture.Pan().withTestId('inset-pan-'+id).enabled(canPan && this.touchEnabled()).maxPointers(1).minDistance(8).runOnJS(true)
-        .onStart(e=>{state.pan=state.pinch || (e && !inside(e)) ? undefined : inset()?.frame.camera;})
+        .onStart(e=>{map.cancelInset(id);state.pan=state.pinch || (e && !inside(e)) ? undefined : inset()?.frame.camera;})
         .onUpdate(e=>{
           const i=inset();
           if(!i || !state.pan || e.numberOfPointers!==1 || ![e.translationX,e.translationY].every(Number.isFinite))return;
@@ -677,6 +702,7 @@ export class NativeMap {
           state.pan=undefined;
           state.multi=true;
           if(e && !inside({x:e.focalX,y:e.focalY}))return;
+          map.cancelInset(id);
           state.pinch=inset()?.frame;
           map.insetLocks.update(all=>new Map(all).set(id,canPan));
         }).onUpdate(e=>{
@@ -743,8 +769,37 @@ export class NativeMap {
     const transform=this.frame()?.viewTransform;
     return transform?.scale===1 && transform.offsetX===0 && transform.offsetY===0;
   });
+  // The transient drawing never becomes the source of a hit, callback,
+  // export or committed frame. Keep the last exact frame until release.
+  private readonly dragCenter=linkedSignal<Position|undefined>(()=>{this.model();return undefined;});
+  private drawTurn(center:Position,radius:number) {
+    const model=this.model();
+    if(this.singleGlobe() && supportsGlobeMotion(model.globeMotion,model.map,radius) &&
+       !this.selection() && !this.hover() && !this.motion() && !model.insets?.length &&
+       !model.overview && !model.raster && !model.sectors?.length && !model.images?.size &&
+       !model.areaLayers?.length && !model.tileLayers?.length &&
+       !this.decorations().captions?.length && !model.lineLabels && !this.groups().length){
+      this.dragCenter.set(center);
+    }else this.update({center});
+  }
+  private settleTurn(cancel=false) {
+    const center=this.dragCenter();
+    if(!center)return;
+    this.dragCenter.set(undefined);
+    if(!cancel)this.update({center});
+  }
   protected readonly baseSvg = computed(() => {
-    if(this.singleGlobe())return renderGlobe(this.frame()!,this.decorations(),this.preview(),this.positions());
+    if(this.singleGlobe()){
+      const center=this.dragCenter(),model=this.model(),frame=this.frame()!;
+      if(center && model.globeMotion){
+        const plan=(map:NativeMapData['map'])=>layout({...model,map,globeCenter:center},
+          frame.width,frame.height,this.roll(),this.hidden());
+        let next=plan(model.globeMotion.preview);
+        if(next.status!=='ok')next=plan(model.map);
+        if(next.status==='ok')return renderGlobe(next.value,this.decorations());
+      }
+      return renderGlobe(frame,this.decorations(),this.preview(),this.positions());
+    }
     const result = this.base();
     return result?.status === 'ok' ? renderBase(result.value,this.source()) : '';
   });
@@ -934,6 +989,7 @@ export class NativeMap {
     if (view.selected && !describe(checked.value,view.selected,current.path))
       return this.invalidState('The saved selection is no longer available.');
     this.stop();
+    this.cancelInsets();
     this.levels.set([...stack.slice(0,-1),{...current,view}]);
     this.insetCameras.set(new Map(snapshot.insets.map(camera=>[camera.id,camera])));
     this.tooltipHidden.set(false);
@@ -1067,6 +1123,7 @@ export class NativeMap {
       const failure=this.panelResult().error??this.bubbleResult().error;
       if(failure)untracked(()=>this.eventError.emit(failure));
     });
+    this.events.subscribe(event=>untracked(()=>this.source().onEvent?.(event)));
     let loaded=false;
     let lastModel:NativeMapData|undefined;
     effect(()=>{
@@ -1074,13 +1131,17 @@ export class NativeMap {
       if (!frame) return;
       untracked(()=>{
         if (!loaded) { loaded=true; this.notify({type:'load'}); }
-        else if (model!==lastModel) this.notify({type:'data',sourceChanged:lastModel?.map!==model.map});
+        else if(model!==lastModel && lastModel) {
+          const changed=dataChanges(lastModel,model);
+          if(changed.length)this.notify({type:'data',sourceChanged:lastModel.map!==model.map,changed});
+        }
         lastModel=model;
         this.notify({type:'render'});
       });
     });
     inject(DestroyRef).onDestroy(() => {
       this.stop();
+      this.cancelInsets();
       this.exportRegistry.destroy();
       this.notify({type:'destroy'});
     });
@@ -1174,6 +1235,7 @@ export class NativeMap {
     const previous = this.size();
     if (!(width > 0 && height > 0) || (previous?.width === width && previous.height === height)) return;
     this.stop();
+    this.cancelInsets();
     if (previous && this.selection()?.memberIds) this.choose();
     this.size.set({width, height});
     if (previous) this.notify({type:'resize',previous,size:{width,height}});
@@ -1224,7 +1286,53 @@ export class NativeMap {
     return {status:'invalid',diagnostic:{code:'INVALID_TARGET',path:'target',message}} as const;
   }
 
+  private readonly insetAnimations=new Map<string,number>();
+
+  private cancelInset(id:string) {
+    const handle=this.insetAnimations.get(id);
+    if(handle!==undefined)cancelAnimationFrame(handle);
+    this.insetAnimations.delete(id);
+  }
+
+  private cancelInsets() {
+    for(const id of this.insetAnimations.keys())this.cancelInset(id);
+  }
+
+  private moveInset(id:string,from:MapCamera,to:MapCamera) {
+    const frame=this.frame();
+    if(!frame)return this.unavailable();
+    const planned=withInsetCamera(frame,id,to);
+    if(planned.status!=='ok')return planned;
+    const source=this.source(),requested=source.navigation?.transitionDuration;
+    const duration=requested!==undefined&&requested>=0&&requested<=1000?requested:300;
+    if(!duration || this.accessibility.reduceMotion() || typeof requestAnimationFrame!=='function')
+      return this.setInsetCamera(id,to);
+    this.cancelInset(id);
+    const start=performance.now();
+    const tick=()=>{
+      if(source!==this.source())return this.cancelInset(id);
+      const handle=this.insetAnimations.get(id);
+      if(handle===undefined)return;
+      const t=this.accessibility.reduceMotion()?1:Math.max(0,Math.min(1,(performance.now()-start)/duration));
+      const progress=requested===undefined?t*(2-t):t;
+      const mix=(a:number,b:number)=>a+(b-a)*progress;
+      const result=this.applyInset(id,t===1?to:{zoom:mix(from.zoom,to.zoom),
+        panX:mix(from.panX,to.panX),panY:mix(from.panY,to.panY)});
+      // A callback can start a different transition or explicitly set a camera.
+      if(this.insetAnimations.get(id)!==handle)return;
+      if(t===1||result.status!=='ok')this.insetAnimations.delete(id);
+      else this.insetAnimations.set(id,requestAnimationFrame(tick));
+    };
+    this.insetAnimations.set(id,requestAnimationFrame(tick));
+    return planned;
+  }
+
   setInsetCamera(id:string,camera:MapCamera):MapResult<MapFrame> {
+    this.cancelInset(id);
+    return this.applyInset(id,camera);
+  }
+
+  private applyInset(id:string,camera:MapCamera):MapResult<MapFrame> {
     const frame=this.frame();
     if(!frame)return this.unavailable();
     const result=withInsetCamera(frame,id,camera);
@@ -1238,19 +1346,19 @@ export class NativeMap {
     return result;
   }
 
-  setInsetView(id:string,center:Position,zoom?:number):MapResult<MapCamera> {
+  setInsetView(id:string,center:Position,zoom?:number,animate=false):MapResult<MapCamera> {
     const frame=this.frame();
     if(!frame)return this.unavailable();
     const view=frame.insets.find(i=>i.id===id);
     if(!view)return this.invalidTarget('Unknown inset.');
     const result=cameraForView(view.frame,center,zoom);
     if(result.status!=='ok')return result;
-    const applied=this.setInsetCamera(id,result.value);
+    const applied=this.navigate(view.frame,result.value,id,animate);
     return applied.status==='ok'?result:applied;
   }
 
   private navigate(view:MapFrame,camera:MapCamera,id:string,animate:boolean) {
-    if(id!=='main')return this.setInsetCamera(id,camera);
+    if(id!=='main')return animate?this.moveInset(id,view.camera,camera):this.setInsetCamera(id,camera);
     if(animate)this.moveCamera(view.camera,camera);
     else return this.setCamera(camera);
     return {status:'ok',value:view} as const;
@@ -1273,7 +1381,7 @@ export class NativeMap {
     if(!view)return this.invalidTarget('Unknown view.');
     if(viewId==='main'){
       if(this.globe())this.update({center:undefined,roll:0});
-      if(!this.externalCamera())for(const i of frame.insets)this.resetView(i.id);
+      if(!this.externalCamera())for(const i of frame.insets)this.resetView(i.id,animate);
     }
     const camera={zoom:Math.max(view.cameraLimits[0],Math.min(view.cameraLimits[1],1)),panX:0,panY:0};
     const result=this.navigate(view,camera,viewId,animate);
@@ -1335,7 +1443,7 @@ export class NativeMap {
     const frame = this.frame();
     if (!frame) return this.unavailable();
     const inset=Array.isArray(center)&&center.length===2&&center.every(Number.isFinite)?insetForCoordinate(frame,center):undefined;
-    if(inset)return this.setInsetView(inset,center,zoom);
+    if(inset)return this.setInsetView(inset,center,zoom,animate);
     const result = cameraForView(frame,center,zoom);
     if (result.status==='ok') {
       if (animate) this.moveCamera(frame.camera,result.value);
@@ -1352,15 +1460,31 @@ export class NativeMap {
     return result;
   }
 
-  private pointHover(target?: NativeMapTarget) {
+  private pointer(action:'move'|'activate'|'leave',point?:XY,item?:NativeMapSelection) {
+    const frame=this.frame();
+    if(!frame)return;
+    const pixel=point && Object.freeze({x:point.x,y:point.y});
+    const viewId=pixel?mapInsetAt(frame,pixel.x,pixel.y)?.id??'main':item?.viewId??'main';
+    const sourceCoordinate=pixel&&pixelToSourceCoordinate(frame,pixel.x,pixel.y,viewId);
+    this.notify({type:'pointer',action,viewId,item,pixel,pointerType:action==='activate'?'touch':'hover',
+      projected:pixel&&pixelToProjected(frame,pixel.x,pixel.y,viewId),sourceCoordinate,
+      coordinate:frame.coordinateSpace==='geographic'?sourceCoordinate:undefined});
+  }
+
+  private pointHover(target?: NativeMapTarget,point?:XY) {
     const previous = this.hover();
-    if (previous?.id===target?.id && previous?.kind===target?.kind &&
+    if(point)this.tipPixel.set({x:point.x,y:point.y});
+    else if(previous)this.tipPixel.set(undefined);
+    if (previous?.id===target?.id && previous?.kind===target?.kind && previous?.viewId===target?.viewId &&
         (previous && 'layerId' in previous ? previous.layerId : undefined) ===
         (target && 'layerId' in target ? target.layerId : undefined) &&
-        (previous?.kind!=='area' || target?.kind!=='area' || previous.surfaceValue===target.surfaceValue)) return;
+        (previous?.kind!=='area' || target?.kind!=='area' || previous.surfaceValue===target.surfaceValue)) {
+      if(point)this.pointer('move',point,target?this.preview():undefined);
+      return;
+    }
     this.hover.set(target);
     const item=target ? this.preview() : undefined;
-    this.notify({type:'pointer',action:target?'move':'leave',item});
+    this.pointer(point?'move':'leave',point,item);
     this.hovered.emit(item);
   }
 
@@ -1370,16 +1494,18 @@ export class NativeMap {
 
   selectTarget(target?:NativeMapTarget) { this.choose(target); }
 
-  protected choose(target?: NativeMapTarget,touch=false) {
+  protected choose(target?: NativeMapTarget,touch=false,point?:XY) {
     if (target && !this.selectable(target.kind,'layerId' in target ? target.layerId : undefined)) return;
     this.stop();
     this.pointHover();
     this.touchSelection.set(touch);
+    this.tipPixel.set(point?{x:point.x,y:point.y}:undefined);
     const applied=this.externalSelection()===undefined;
     const frame=this.frame();
     const item=target && frame ? describe(frame,target,this.level().path) : undefined;
     if (applied) this.update({selected:item ? target : undefined});
     this.tooltipHidden.set(false);
+    if(point)this.pointer('activate',point,item);
     this.notify({type:'selection',item,applied});
     this.selected.emit(item);
   }
@@ -1431,6 +1557,7 @@ export class NativeMap {
   }
 
   private stop() {
+    this.dragCenter.set(undefined);
     if (this.animation !== undefined) cancelAnimationFrame(this.animation);
     this.animation = undefined;
     this.animationScale.set(undefined);
@@ -1493,12 +1620,12 @@ export class NativeMap {
           if (map.motion()) {map.stop(); return;}
           const chart=chartAt(frame,event,map.decorations().charts);
           if(chart) {map.chartSelected.emit(chart);return;}
-          map.choose(targetAt(frame, event,map.surface(),map.decorations()),true);
+          map.choose(targetAt(frame, event,map.surface(),map.decorations()),true,event);
         }
       })),
       Gesture.Hover().runOnJS(true).onUpdate(event => {
         const frame = map.frame();
-        if (frame && !map.motion()) map.pointHover(targetAt(frame, event,map.surface(),map.decorations(),'hover'));
+        if (frame && !map.motion()) map.pointHover(targetAt(frame, event,map.surface(),map.decorations(),'hover'),event);
       }).onFinalize(() => map.pointHover()),
       (map.editLayer()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):
         map.spins()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
@@ -1534,8 +1661,8 @@ export class NativeMap {
             const radius=touch.radius;
             if (!radius || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
             const degrees=180/Math.PI/radius;
-            map.update({center:[map.panCenter[0]-event.translationX*degrees,
-              Math.max(-90,Math.min(90,map.panCenter[1]+event.translationY*degrees))]});
+            map.drawTurn([map.panCenter[0]-event.translationX*degrees,
+              Math.max(-90,Math.min(90,map.panCenter[1]+event.translationY*degrees))],radius);
             return;
           }
           if (map.pan && event.numberOfPointers === 1 && Number.isFinite(event.translationX)
@@ -1549,6 +1676,7 @@ export class NativeMap {
             const coordinate=success?dragCoordinate(frame,event):undefined;
             map.pointDrag.emit({...drag,coordinate:coordinate??drag.coordinate,phase:coordinate?'commit':'cancel'});
           }
+          map.settleTurn(success===false);
           if(success===false && map.pan && !map.editLayer()){
             if(map.panCenter)map.update({center:map.panCenter});
             else map.update({camera:map.pan});
@@ -1556,14 +1684,14 @@ export class NativeMap {
           map.panFrame=undefined; map.pan = undefined; map.panCenter=undefined;
         }),
       Gesture.Pinch().enabled(map.touchEnabled()).runOnJS(true)
-        .onStart(() => { touch.multi=true; map.stop(); map.pan = undefined; map.pinch = map.frame(); map.pinchZoom.set(map.pinch?.camera.zoom); })
+        .onStart(() => { touch.multi=true; map.settleTurn(); map.stop(); map.pan = undefined; map.pinch = map.frame(); map.pinchZoom.set(map.pinch?.camera.zoom); })
         .onUpdate(event => {
           if (map.pinch && event.scale > 0 && [event.scale, event.focalX, event.focalY].every(Number.isFinite)) {
             map.update({camera: constrainPan(map.pinch,zoom(map.pinch, event.scale, {x: event.focalX, y: event.focalY}),map.source().navigation)});
           }
         }).onFinalize(() => { map.pinch = undefined; map.pinchZoom.set(undefined); }),
       Gesture.Rotation().enabled(map.touchEnabled()).runOnJS(true)
-        .onStart(() => { touch.multi=true; map.stop(); map.angle = map.roll(); })
+        .onStart(() => { touch.multi=true; map.settleTurn(); map.stop(); map.angle = map.roll(); })
         .onUpdate(event => map.updateRoll(event.rotation))
         .onFinalize((event, success) => {
           if (success && map.pendingRoll() !== undefined) {

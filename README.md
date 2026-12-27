@@ -310,7 +310,7 @@ map.resetView('islands');
 
 **ES**. El doble toque usa `navigation.doubleClick`. Con `'feature'` encuadra una región seleccionable si gana zoom y en otro caso amplía alrededor del toque. `'zoom'` siempre amplía y `false` libera el toque simple de la espera de 250 ms. El modo de página y la edición desactivan el doble toque. Los botones accesibles y las listas siguen disponibles. El factor predeterminado es 2, entre 1,01 y 8. El desplazamiento plano respeta la geometría proyectada con margen salvo en ráster o con `panBounds: 'none'`. El globo gira por defecto y admite `drag: 'pan'`. Una transición de 0 ms o movimiento reducido aplica la cámara inmediatamente.
 
-`zoomBy`, `focusRegion` y `resetView` reciben un identificador de vista y un indicador de animación opcionales. La cámara principal puede animarse. Los recuadros cambian inmediatamente. El atributo Angular `[focus]` sigue aceptando un centro y zoom. `setView` resuelve el recuadro propietario de la coordenada. `setInsetCamera` y `setInsetView` devuelven un resultado de Core y emiten `insetCameraChange` al aceptar la cámara. `resetView()` conserva la selección y restablece también los recuadros en mapas locales. `reset()` borra además la selección local. Las entradas controladas conservan la última propuesta aceptada.
+`zoomBy`, `focusRegion` y `resetView` reciben un identificador de vista y un indicador de animación opcionales. Las cámaras principal y de recuadro permiten animación. El cuarto argumento de `setInsetView` también activa la transición. El atributo Angular `[focus]` sigue aceptando un centro y zoom. `setView` resuelve el recuadro propietario de la coordenada. `setInsetCamera` y `setInsetView` devuelven un resultado de Core y emiten `insetCameraChange` al aceptar la cámara. `resetView()` conserva la selección y restablece también los recuadros en mapas locales. `reset()` borra además la selección local. Las entradas controladas conservan la última propuesta aceptada.
 
 `activateItem` busca primero en la vista principal y después en los recuadros salvo si especificas `viewId`. Acepta `region`, `area`, `tile`, `route`, `point`, `bubble` y `cluster`. Burbujas y grupos emiten el tipo nativo `point`. Usa `activateTile` o `selectArea` para dirigirte a una capa. Un destino ausente o desactivado devuelve un diagnóstico. `preserveViewOnUpdate` conserva la rama disponible por ID, cámara y selección válidas. Exige los mismos miembros para un grupo y las mismas referencias de mapa, proyección y recuadros para conservar las cámaras locales de recuadros.
 
@@ -318,8 +318,39 @@ La opción `labels` configura los rótulos de región y punto con posición, ali
 
 **EN**. The default `doubleClick: 'feature'` fits a selectable region when that increases zoom. Otherwise it zooms around the tap. Use `'zoom'` for anchored zoom only or `false` for immediate single taps without the 250 ms wait. Page and edit modes disable double taps. Accessible buttons and lists remain available. Zoom defaults to 2, with a supported factor of 1.01 to 8. Flat panning stays within a gutter around projected geometry except on rasters or with `panBounds: 'none'`. Orthographic dragging rotates by default. Choose `drag: 'pan'` to pan instead. Set `transitionDuration` to 0 for immediate changes. Reduced motion also bypasses animation.
 
-`zoomBy`, `focusRegion` and `resetView` accept an optional view ID and animation flag. Main view animation is opt-in. Insets update immediately. Angular `[focus]` still accepts center and zoom. `setView` resolves the inset owning the coordinate. `setInsetView` and `setInsetCamera` return Core results and emit accepted cameras via `insetCameraChange`. Local `resetView()` preserves selection and also resets inset cameras. `reset()` clears local selection. Controlled inputs retain the last accepted proposal.
+`zoomBy`, `focusRegion` and `resetView` accept an optional view ID and animation flag. Animation is opt-in on both main and inset views. The fourth argument of `setInsetView` also enables animation. Angular `[focus]` still accepts center and zoom. `setView` resolves the inset owning the coordinate. `setInsetView` and `setInsetCamera` return Core results and emit accepted cameras via `insetCameraChange`. Local `resetView()` preserves selection and also resets inset cameras. `reset()` clears local selection. Controlled inputs retain the last accepted proposal.
 
 `activateItem` checks the main view then insets unless given a `viewId`. Use the original kind and layer ID for areas, tiles, routes, points, bubbles and clusters. Bubbles and clusters emit native point selections. Regions require only their ID. `activateTile` and `selectArea` address a specific layer. Missing or disabled references return diagnostics. `preserveViewOnUpdate` retains surviving drill levels by ID and revalidates cameras and selections. Cluster membership must match. Local inset cameras require unchanged map, projection and inset references.
 
 `labels` styles point and region captions with placement, alignment, rotation, typography and hex colors. Core measures the same runs for drawing and SVG export. Tooltip formatters resolve by layer, kind and map, in that order. Use `nullFormatter` for missing values, return a title and text lines for structured output or return `false` or `null` to hide it. Options include `maxWidth`, colors, `enabled` and `touch`. Disabling touch tooltips leaves accessible list selection available.
+
+## Globo durante el arrastre · Globe motion
+
+```ts
+const globeMotion = prepareGlobeMotion(map, topology, {
+  objectName: 'countries', idProperty: 'name', maxRadius: 160, tolerance: 0.4,
+});
+const model: NativeMapData = {map, title, data, projection: 'orthographic', globeMotion};
+```
+
+**ES**. Prepara la vista temporal una vez usando el mismo TopoJSON cuantizado y las mismas opciones que en `prepareMap`. Conserva los extremos y comparte los arcos entre polígonos. La tolerancia limita la desviación geométrica de los vértices antes del recorte en el horizonte, en píxeles lógicos para el radio indicado. El máximo admitido es 0,5. No es una garantía de igualdad entre píxeles rasterizados. Si Core rechaza la geometría, los identificadores o anillos difieren o el radio supera el límite, se usa el original. Solo se usa durante el giro a escala inicial, sin selección, etiquetas superpuestas, sectores, textura, recuadros ni otras capas incompatibles. Al soltar se proyectan todos los vértices y al cancelar se recupera el centro anterior. Durante el giro la consulta de estado, los eventos y el SVG siguen describiendo la última vista confirmada. La selección usa la geometría completa. Un cálculo más corto no garantiza mayor frecuencia de cuadros.
+
+**EN**. Prepare once with the same quantized TopoJSON and options as `prepareMap`. The transient geometry keeps endpoints and shared arcs. Tolerance limits vertex deviation before horizon clipping in logical pixels at the given radius, up to 0.5. Rasterized pixels can differ. Invalid geometry, mismatched IDs or rings, larger radii and incompatible overlays fall back to the original. Only an unselected home-scale orthographic drag uses the derivative. Release restores every vertex. Cancellation restores the previous center. State, events and SVG describe the last committed view while dragging. Selection always uses full geometry. Faster layout does not guarantee smoother presentation.
+
+## Información compartida · Shared tooltips
+
+```ts
+const tooltip: NativeTooltipOptions = {
+  shared: {maxItems: 4, tolerance: 2},
+  sharedFormatter: ({items}) => ({
+    lines: items.map(item => ({runs: [
+      {text: item.name, fontWeight: 'bold'},
+      {text: item.value == null ? '' : ' · ' + item.value, color: '#a2e8fc'},
+    ]})),
+  }),
+};
+```
+
+**ES**. `sharedTooltip` consulta Core en la vista superior y excluye capas con seguimiento o tooltip desactivado antes de limitar los resultados. El puntero o el toque aportan el píxel. Las listas usan el formato individual. El contenido estructurado admite título y líneas de texto con color hexadecimal, tamaño de 10 a 48, cursiva y negrita. Límites de 64 líneas, 128 fragmentos por línea, 256 en total y 4096 caracteres. Los rótulos de punto y región combinan el estilo de mapa, `labels.kinds` y `labels.layers`, en ese orden. El evento `pointer` incluye acción, vista, píxel y coordenadas de Core cuando existen. `data.changed` detalla los conjuntos sustituidos por referencia. Se puede escuchar con `onEvent` o `subscribe` y recoger errores del suscriptor con `onEventError`. Las transiciones de recuadros son independientes. Un gesto o nuevo destino cancela el anterior. Se respeta el movimiento reducido.
+
+**EN**. `sharedTooltip` queries Core in the topmost view. Disabled layers are excluded before the hit limit. Pointer and touch supply a pixel. Lists use single-item formatting. Titles and lines support text runs with hex colors, sizes from 10 to 48, italic and bold. Limits are 64 lines, 128 runs per line, 256 total and 4096 characters. Point and region captions merge map defaults, `labels.kinds` and `labels.layers` in order. Pointer events include action, view, pixel and available Core coordinates. The `data.changed` list reports replaced series by reference. Use `onEvent` or `subscribe` and handle subscriber errors through `onEventError`. Inset transitions are independent. Gestures and new targets interrupt them. Reduced motion is respected.

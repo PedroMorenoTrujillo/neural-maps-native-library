@@ -42,6 +42,8 @@ export interface MapInteractionOptions extends MapInteractionRule {
 export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   'colorAxes' | 'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
   description?: string;
+  onEvent?:(event:import('./state.js').NativeMapEvent)=>void;
+  onEventError?:(error:unknown)=>void;
   showControls?: boolean;
   annotationSources?: import('./exports.js').AnnotationSources;
   showLabels?: boolean;
@@ -69,6 +71,7 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   surface?: NativeSurface;
   projection?: NativeProjection;
   globeCenter?: Position;
+  globeMotion?: import('./globe-motion.js').GlobeMotion;
   sectors?: readonly GlobeSector[];
   activeSector?: string;
   trackRegions?: boolean;

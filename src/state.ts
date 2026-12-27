@@ -1,4 +1,4 @@
-import {cameraForView, pixelToSourceCoordinate, type MapCamera, type MapFrame} from '@neural-maps/core';
+import {cameraForView, pixelToSourceCoordinate, type MapCamera, type MapFrame,type XY,type Position} from '@neural-maps/core';
 import type {NativeMapData, NativeMapSelection, NativeMapTarget, ViewState} from './scene.js';
 import {home, layout, viewport, describe} from './scene.js';
 import type {InsetCamera} from './presentation.js';
@@ -31,17 +31,24 @@ export interface ClassVisibility {
   readonly hiddenClassIndices:readonly number[];
 }
 
+export function dataChanges(before:NativeMapData,after:NativeMapData){
+  const fields={map:'map',measurements:'data',points:'pointLayers',routes:'routeLayers',
+    areas:'areaLayers',tiles:'tileLayers',raster:'raster'} as const;
+  const keys=Object.keys(fields) as (keyof typeof fields)[];
+  return Object.freeze(keys.filter(k=>before[fields[k]]!==after[fields[k]]));
+}
+
 type Size = {width:number;height:number};
 export type NativeMapEventDetail =
   | {type:'load'|'render'|'destroy'|'restore'}
-  | {type:'data';sourceChanged:boolean}
+  | {type:'data';sourceChanged:boolean;changed:ReturnType<typeof dataChanges>}
   | {type:'resize';previous:Size;size:Size}
   | {type:'camera';viewId:string;camera:MapCamera;applied:boolean}
   | {type:'selection';item?:NativeMapSelection;applied:boolean}
   | {type:'visibility';hiddenLayers:readonly string[]}
   | {type:'colorClass';change:ClassVisibility;applied:boolean}
   | {type:'legendPage';change:import('./legends.js').ColorLegendPage}
-  | {type:'pointer';action:'move'|'leave';item?:NativeMapSelection};
+  | {type:'pointer';action:'move'|'activate'|'leave';item?:NativeMapSelection;viewId:string;pixel?:XY;pointerType:'touch'|'hover';coordinate?:Position;sourceCoordinate?:Position;projected?:Position};
 export type NativeMapEvent = Readonly<NativeMapEventDetail & {sequence:number;frame:MapFrame}>;
 
 export function retainCamera(before: MapFrame, next: MapFrame) {
