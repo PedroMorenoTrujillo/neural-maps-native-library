@@ -248,7 +248,7 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
             </pressable>
           }
           @for (tick of colors.ticks; track tick.offset) {
-            <view class="tick"><view class="swatch" [style.backgroundColor]="tick.color"/><text>{{format(tick.value)}}</text></view>
+            <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+format(tick.value)"><view class="swatch" [style.backgroundColor]="tick.color"/><text>{{format(tick.value)}}</text></view>
           }
           @if (hasMissing()) {
             <view class="tick"><view class="swatch" [style.backgroundColor]="colors.missingColor"/>
@@ -266,7 +266,7 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
               </view>
             }
             @for (tick of legend.ticks; track tick.offset) {
-              <view class="tick"><view class="swatch" [style.backgroundColor]="tick.color"/><text>{{format(tick.value)}}</text></view>
+              <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+format(tick.value)"><view class="swatch" [style.backgroundColor]="tick.color"/><text>{{format(tick.value)}}</text></view>
             }
           </view>
         }
@@ -286,7 +286,7 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
         @if (source().showLegend!==false && areaScales().get(layer.id); as areaScale) {
           <view class="row" [testID]="'map-scale-'+layer.id">
             @for (tick of areaScale.ticks; track tick.offset) {
-              <view class="tick"><view class="swatch" [style.backgroundColor]="tick.color"/>
+              <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+format(tick.value)"><view class="swatch" [style.backgroundColor]="tick.color"/>
                 <text>{{format(tick.value)}}</text></view>
             }
           </view>
@@ -332,7 +332,7 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
         @if (source().showLegend!==false && references().get(layer.id); as reference) {
           <view class="row" [testID]="'map-size-'+layer.id">
             @for (tick of reference.sizes; track tick.value) {
-              <view class="tick">
+              <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Size key, ':'Escala de tamaños, ')+format(tick.value)">
                 <view [style.width]="tick.radius*2" [style.height]="tick.radius*2"
                   [style.borderRadius]="tick.radius" [style.backgroundColor]="tick.color"/>
                 <text>{{format(tick.value)}}</text>
@@ -342,7 +342,7 @@ import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type 
           @if (reference.colors.length) {
             <view class="row" [testID]="'map-colors-'+layer.id">
               @for (tick of reference.colors; track tick.offset) {
-                <view class="tick">
+                <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+format(tick.value)">
                   <view class="swatch" [style.backgroundColor]="tick.color"/>
                   <text>{{format(tick.value)}}</text>
                 </view>
