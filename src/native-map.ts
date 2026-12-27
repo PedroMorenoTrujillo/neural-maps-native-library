@@ -529,7 +529,8 @@ export class NativeMap {
     this.insetModes().map(({id,pan})=>[id,this.createInsetGesture(id,pan)]),
   ));
   private createInsetGesture(id:string,canPan:boolean){
-    let pinch:MapFrame|undefined,pan:MapCamera|undefined;
+    // Worklets capture bindings separately. Share a single gesture session by reference.
+    const state:{pinch?:MapFrame;pan?:MapCamera;multi:boolean}={multi:false};
     const inset=()=>this.frame()?.insets.find(i=>i.id===id);
     const apply=(camera:MapCamera)=>{
       const view=inset();
@@ -540,32 +541,37 @@ export class NativeMap {
       this.insetCameras.update(all=>new Map(all).set(id,cameraState));
       this.insetCameraChange.emit(cameraState);
     };
+    const map=this;
     return Gesture.Simultaneous(
-      Gesture.Tap().withTestId('inset-tap-'+id).maxDistance(8).runOnJS(true).onEnd((e,ok)=>{
-        const view=inset(),frame=this.frame();
-        if(ok && view && frame) this.choose(targetAt(frame,{x:e.x+view.bounds.left,y:e.y+view.bounds.top},undefined,this.source()));
+      Gesture.Tap().withTestId('inset-tap-'+id).maxDistance(8).runOnJS(true)
+        .onTouchesDown(e=>{state.multi=e.allTouches.length>1;})
+        .onEnd((e,ok)=>{
+        if(state.multi||e.numberOfPointers>1)return;
+        const view=inset(),frame=map.frame();
+        if(ok && view && frame) map.choose(targetAt(frame,{x:e.x+view.bounds.left,y:e.y+view.bounds.top},undefined,map.source()));
       }),
       Gesture.Pan().withTestId('inset-pan-'+id).enabled(canPan).maxPointers(1).minDistance(8).runOnJS(true)
-        .onStart(()=>{pan=pinch?undefined:inset()?.frame.camera;})
+        .onStart(()=>{state.pan=state.pinch?undefined:inset()?.frame.camera;})
         .onUpdate(e=>{
-          if(pan && e.numberOfPointers===1 && [e.translationX,e.translationY].every(Number.isFinite))
-            apply({...pan,panX:pan.panX+e.translationX,panY:pan.panY+e.translationY});
+          if(state.pan && e.numberOfPointers===1 && [e.translationX,e.translationY].every(Number.isFinite))
+            apply({...state.pan,panX:state.pan.panX+e.translationX,panY:state.pan.panY+e.translationY});
         }).onFinalize((_,ok)=>{
-          if(!ok && pan)apply(pan);
-          pan=undefined;
+          if(!ok && state.pan)apply(state.pan);
+          state.pan=undefined;
         }),
       Gesture.Pinch().withTestId('inset-pinch-'+id).runOnJS(true)
         .onStart(()=>{
-          pan=undefined;
-          pinch=inset()?.frame;
-          this.insetLocks.update(all=>new Map(all).set(id,canPan));
+          state.pan=undefined;
+          state.multi=true;
+          state.pinch=inset()?.frame;
+          map.insetLocks.update(all=>new Map(all).set(id,canPan));
         }).onUpdate(e=>{
-          if(pinch && e.scale>0 && [e.scale,e.focalX,e.focalY].every(Number.isFinite))
-            apply(zoom(pinch,e.scale,{x:e.focalX,y:e.focalY}));
+          if(state.pinch && e.scale>0 && [e.scale,e.focalX,e.focalY].every(Number.isFinite))
+            apply(zoom(state.pinch,e.scale,{x:e.focalX,y:e.focalY}));
         }).onFinalize((_,ok)=>{
-          if(!ok && pinch)apply(pinch.camera);
-          pinch=undefined;
-          this.insetLocks.update(all=>{const next=new Map(all);next.delete(id);return next;});
+          if(!ok && state.pinch)apply(state.pinch.camera);
+          state.pinch=undefined;
+          map.insetLocks.update(all=>{const next=new Map(all);next.delete(id);return next;});
         }),
     );
   }
@@ -898,84 +904,97 @@ export class NativeMap {
   // Keep the recognizers stable throughout a pan. At normal zoom the page owns vertical drag.
   private readonly pinchZoom = signal<number | undefined>(undefined);
   private readonly canPan = computed(() => !!this.editLayer() || this.globe() || (this.pinchZoom() ?? this.camera().zoom) > 1);
-  protected readonly gestures = computed(() => Gesture.Simultaneous(
-    Gesture.Tap().maxDistance(8).runOnJS(true).onEnd((event, success) => {
-      const frame = this.frame();
-      if (frame && success) {
-        if (this.motion()) {this.stop(); return;}
-        const chart=chartAt(frame,event,this.decorations().charts);
-        if(chart) {this.chartSelected.emit(chart);return;}
-        this.choose(targetAt(frame, event,this.surface(),this.decorations()));
-      }
-    }),
-    Gesture.Hover().runOnJS(true).onUpdate(event => {
-      const frame = this.frame();
-      if (frame && !this.motion()) this.hover.set(targetAt(frame, event,this.surface(),this.decorations()));
-    }).onFinalize(() => this.hover.set(undefined)),
-    (this.editLayer()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):
-      this.globe()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
-      .enabled(this.canPan()).maxPointers(1).runOnJS(true)
-      .onBegin(event=>{
-        this.drag=undefined;
-        const frame=this.frame(),layerId=this.editLayer();
-        if(!frame||!layerId) return;
-        const target=targetAt(frame,event);
-        const coordinate=dragCoordinate(frame,event);
-        if(coordinate && target?.kind==='point' && target.layerId===layerId)
-          this.drag={id:target.id,layerId,coordinate,phase:'move'};
-      })
-      .onStart(() => {
-        this.stop(); this.pan = this.frame()?.camera;
-        this.panCenter=this.globe()?this.center()??[0,0]:undefined;
-      })
-      .onUpdate(event => {
-        if(this.editLayer()){
-          const frame=this.frame();
-          if(!frame || !this.pan || !this.drag || event.numberOfPointers!==1) return;
+  protected readonly gestures = computed(() => this.createGestures());
+
+  private createGestures() {
+    // The Worklets transform replaces the callback receiver even on the JS thread.
+    // Capture the component explicitly for every handler, including inset gestures.
+    const map = this;
+    // A twist can leave one stationary finger inside the tap recognizer on iOS.
+    // Remember all contacts even when the last pointer-up reports one finger.
+    const touch = {multi:false};
+    return Gesture.Simultaneous(
+      Gesture.Tap().maxDistance(8).runOnJS(true)
+      .onTouchesDown(e=>{touch.multi=e.allTouches.length>1;})
+      .onEnd((event, success) => {
+        if(touch.multi||event.numberOfPointers>1)return;
+        const frame = map.frame();
+        if (frame && success) {
+          if (map.motion()) {map.stop(); return;}
+          const chart=chartAt(frame,event,map.decorations().charts);
+          if(chart) {map.chartSelected.emit(chart);return;}
+          map.choose(targetAt(frame, event,map.surface(),map.decorations()));
+        }
+      }),
+      Gesture.Hover().runOnJS(true).onUpdate(event => {
+        const frame = map.frame();
+        if (frame && !map.motion()) map.hover.set(targetAt(frame, event,map.surface(),map.decorations()));
+      }).onFinalize(() => map.hover.set(undefined)),
+      (map.editLayer()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):
+        map.globe()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
+        .enabled(map.canPan()).maxPointers(1).runOnJS(true)
+        .onBegin(event=>{
+          map.drag=undefined;
+          const frame=map.frame(),layerId=map.editLayer();
+          if(!frame||!layerId) return;
+          const target=targetAt(frame,event);
           const coordinate=dragCoordinate(frame,event);
-          if(coordinate){
-            this.drag={...this.drag,coordinate};
-            this.pointDrag.emit(this.drag);
+          if(coordinate && target?.kind==='point' && target.layerId===layerId)
+            map.drag={id:target.id,layerId,coordinate,phase:'move'};
+        })
+        .onStart(() => {
+          map.stop(); map.pan = map.frame()?.camera;
+          map.panCenter=map.globe()?map.center()??[0,0]:undefined;
+        })
+        .onUpdate(event => {
+          if(map.editLayer()){
+            const frame=map.frame();
+            if(!frame || !map.pan || !map.drag || event.numberOfPointers!==1) return;
+            const coordinate=dragCoordinate(frame,event);
+            if(coordinate){
+              map.drag={...map.drag,coordinate};
+              map.pointDrag.emit(map.drag);
+            }
+            return;
           }
-          return;
-        }
-        if(this.panCenter && this.pan && event.numberOfPointers===1){
-          const radius=this.frame()?.transform.scale;
-          if (!radius || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
-          const degrees=180/Math.PI/radius;
-          this.update({center:[this.panCenter[0]-event.translationX*degrees,
-            Math.max(-90,Math.min(90,this.panCenter[1]+event.translationY*degrees))]});
-          return;
-        }
-        if (this.pan && event.numberOfPointers === 1 && Number.isFinite(event.translationX)
-            && Number.isFinite(event.translationY)) this.update({camera: {
-          zoom: this.pan.zoom, panX: this.pan.panX + event.translationX, panY: this.pan.panY + event.translationY,
-        }});
-      }).onFinalize((event,success) => {
-        const drag=this.drag,frame=this.frame();
-        this.drag=undefined;
-        if(drag && this.pan && frame){
-          const coordinate=success?dragCoordinate(frame,event):undefined;
-          this.pointDrag.emit({...drag,coordinate:coordinate??drag.coordinate,phase:coordinate?'commit':'cancel'});
-        }
-        this.pan = undefined; this.panCenter=undefined;
-      }),
-    Gesture.Pinch().runOnJS(true)
-      .onStart(() => { this.stop(); this.pan = undefined; this.pinch = this.frame(); this.pinchZoom.set(this.pinch?.camera.zoom); })
-      .onUpdate(event => {
-        if (this.pinch && event.scale > 0 && [event.scale, event.focalX, event.focalY].every(Number.isFinite)) {
-          this.update({camera: zoom(this.pinch, event.scale, {x: event.focalX, y: event.focalY})});
-        }
-      }).onFinalize(() => { this.pinch = undefined; this.pinchZoom.set(undefined); }),
-    Gesture.Rotation().runOnJS(true)
-      .onStart(() => { this.stop(); this.angle = this.roll(); })
-      .onUpdate(event => this.updateRoll(event.rotation))
-      .onFinalize((event, success) => {
-        if (success && this.pendingRoll() !== undefined) {
-          this.updateRoll(event.rotation);
-          this.rotate(this.pendingRoll()! - this.roll());
-        }
-        this.pendingRoll.set(undefined);
-      }),
-  ));
+          if(map.panCenter && map.pan && event.numberOfPointers===1){
+            const radius=map.frame()?.transform.scale;
+            if (!radius || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
+            const degrees=180/Math.PI/radius;
+            map.update({center:[map.panCenter[0]-event.translationX*degrees,
+              Math.max(-90,Math.min(90,map.panCenter[1]+event.translationY*degrees))]});
+            return;
+          }
+          if (map.pan && event.numberOfPointers === 1 && Number.isFinite(event.translationX)
+              && Number.isFinite(event.translationY)) map.update({camera: {
+            zoom: map.pan.zoom, panX: map.pan.panX + event.translationX, panY: map.pan.panY + event.translationY,
+          }});
+        }).onFinalize((event,success) => {
+          const drag=map.drag,frame=map.frame();
+          map.drag=undefined;
+          if(drag && map.pan && frame){
+            const coordinate=success?dragCoordinate(frame,event):undefined;
+            map.pointDrag.emit({...drag,coordinate:coordinate??drag.coordinate,phase:coordinate?'commit':'cancel'});
+          }
+          map.pan = undefined; map.panCenter=undefined;
+        }),
+      Gesture.Pinch().runOnJS(true)
+        .onStart(() => { touch.multi=true; map.stop(); map.pan = undefined; map.pinch = map.frame(); map.pinchZoom.set(map.pinch?.camera.zoom); })
+        .onUpdate(event => {
+          if (map.pinch && event.scale > 0 && [event.scale, event.focalX, event.focalY].every(Number.isFinite)) {
+            map.update({camera: zoom(map.pinch, event.scale, {x: event.focalX, y: event.focalY})});
+          }
+        }).onFinalize(() => { map.pinch = undefined; map.pinchZoom.set(undefined); }),
+      Gesture.Rotation().runOnJS(true)
+        .onStart(() => { touch.multi=true; map.stop(); map.angle = map.roll(); })
+        .onUpdate(event => map.updateRoll(event.rotation))
+        .onFinalize((event, success) => {
+          if (success && map.pendingRoll() !== undefined) {
+            map.updateRoll(event.rotation);
+            map.rotate(map.pendingRoll()! - map.roll());
+          }
+          map.pendingRoll.set(undefined);
+        }),
+    );
+  }
 }
