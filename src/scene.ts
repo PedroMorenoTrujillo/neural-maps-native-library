@@ -1,3 +1,4 @@
+import {globeSvg,sectorAt,type GlobeSector} from './globe.js';
 import {surfaceImage,type NativeSurface} from './surface.js';
 import {isPreparedPointImage} from '@neural-maps/core';
 import {isLocalPng, decorationSvg, type MapDecorations} from './decorations.js';
@@ -12,7 +13,7 @@ import {
 } from '@neural-maps/core';
 import {routeSvg} from './routes.js';
 
-export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller' | 'lambertConformalConic';
+export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller' | 'lambertConformalConic' | 'orthographic';
 export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; layerId: string; id: string}
   | {kind: 'area'; layerId: string; id: string; surfaceValue?:number}
   | {kind: 'tile'; layerId: string; id: string}
@@ -22,6 +23,10 @@ export interface NativeMapData extends MapDecorations {
   /** Optional first-layer surface. Other layers and original feature hits stay vector. */
   surface?: NativeSurface;
   projection?: NativeProjection;
+  globeCenter?: Position;
+  sectors?: readonly GlobeSector[];
+  activeSector?: string;
+  trackRegions?: boolean;
   /** Geographic orientation is independent of gesture roll. */
   centralMeridian?: number;
   parallels?: readonly [number, number];
@@ -61,6 +66,7 @@ export type NativeMapSelection = NativeMapTarget & {
 export interface ViewState {
   camera: MapCamera;
   roll: number;
+  center?: Position;
   selected?: NativeMapTarget;
   hidden: readonly number[];
 }
@@ -76,8 +82,11 @@ export function layout(data: NativeMapData, width: number, height: number, roll:
       id: 'shared', regions: true, layers: data.areaLayers?.map(l => l.id) ?? [], scale: data.sharedScale,
     }] : undefined,
     routeLayers: data.routeLayers, pointLayers: data.pointLayers, hiddenColorClasses: {regions: hidden},
-    width, height, padding: 14, zoomLimits: [1, data.maxZoom ?? 12],
+    width, height, padding: data.projection==='orthographic' && data.sectors?.length
+      ? Math.min(width,height)*0.28 : 14, zoomLimits: [1, data.maxZoom ?? 12],
     projection: data.map.coordinateSpace === 'planar' ? 'planar'
+      : data.projection==='orthographic'
+        ? {name:'orthographic',rotation:[...(data.globeCenter ?? [0,0] as const),roll] as [number,number,number]}
       // Pole-touching periodic cells cannot be tilted in Core's cylindrical projections.
       : data.surface && 'wrapLongitude' in data.surface && data.surface.wrapLongitude
         ? {name:data.projection ?? 'equirectangular',centralMeridian:((roll+540)%360+360)%360-180}
@@ -103,7 +112,10 @@ export function regionAt(frame: MapFrame, point: XY) {
   return hitTestMap(frame, point.x, point.y)?.id;
 }
 
-export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:(pos:Position)=>number|undefined}): NativeMapTarget | undefined {
+export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:(pos:Position)=>number|undefined},
+    options?:Pick<NativeMapData,'sectors'|'trackRegions'>): NativeMapTarget | undefined {
+  const sector=options?.sectors && sectorAt(frame,point,options.sectors);
+  if(sector!==undefined) return {kind:'region',id:sector};
   const marker = hitTestPoint(frame, point.x, point.y, 0);
   if (marker) return {kind: 'point', id: marker.id, layerId: marker.layerId};
   const route = hitTestRoute(frame, point.x, point.y, 0);
@@ -116,6 +128,7 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
   }
   const tile=hitTestTile(frame,point.x,point.y);
   if (tile) return {kind:'tile',layerId:tile.layerId,id:tile.id};
+  if(options?.trackRegions===false) return undefined;
   const id = regionAt(frame, point);
   return id === undefined ? undefined : {kind: 'region', id};
 }
@@ -241,13 +254,13 @@ function polygons(frame: MapFrame, baseOnly = false) {
 }
 
 // Draw the base once. The native host applies Core's viewTransform without reparsing every polygon.
-export function renderBase(frame: MapFrame) {
-  return svg(frame, polygons(frame, true));
+export function renderBase(frame: MapFrame, options?:Pick<NativeMapData,'sectors'|'activeSector'>) {
+  return svg(frame, globeSvg(frame,options?.sectors,options?.activeSector)+polygons(frame, true));
 }
 
-export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: MapDecorations & Pick<NativeMapData,'surface'|'areaLayers'|'sharedScale'> = {}): string {
+export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: MapDecorations & Pick<NativeMapData,'surface'|'areaLayers'|'sharedScale'|'sectors'|'activeSector'> = {}): string {
   const target = typeof selected === 'string' ? {kind: 'region' as const, id: selected} : selected;
   const raster=surfaceImage(frame,options);
   const image=raster ? `<image href="${raster.uri}" width="${frame.width}" height="${frame.height}" opacity="${raster.opacity}" preserveAspectRatio="none"/>` : '';
-  return svg(frame, polygons(frame) + image + foreground(frame, target, undefined, options.images, raster?.id) + decorationSvg(frame, options));
+  return svg(frame, globeSvg(frame,options.sectors,options.activeSector) + polygons(frame) + image + foreground(frame, target, undefined, options.images, raster?.id) + decorationSvg(frame, options));
 }

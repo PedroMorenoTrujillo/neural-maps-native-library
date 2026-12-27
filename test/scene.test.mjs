@@ -249,3 +249,25 @@ test('Lambert standard parallels and central meridian survive geographic roll an
   }
   assert.equal(layout({...model,parallels:[90,-90]},380,270,0).status,'invalid');
 });
+
+test('orthographic sector hit testing follows measured limb and filters unsafe paint',()=>{
+  const model={...data,projection:'orthographic',globeCenter:[4,0],sectors:[
+    {id:'east',weight:50,radius:1.6,color:'#118899'},
+    {id:'west',weight:50,radius:1.3,color:'#cc4455'},
+    {id:'invalid',weight:10,radius:1.3,color:'url(bad)'},
+  ]};
+  for(const [w,h] of [[360,240],[250,390]]) {
+    const f=ok(layout(model,w,h,0));
+    const {scale,offsetX:x,offsetY:y}=f.transform;
+    const at=k=>targetAt(f,{x:x+k*scale,y},undefined,model)?.id;
+    assert.equal(at(1.5),'east');
+    assert.equal(at(-1.2),'west');
+    assert.equal(at(-1.5),undefined);
+    assert.equal(at(1.7),undefined);
+    const svg=renderMapSvg(f,undefined,model);
+    assert.match(svg,/<circle/);
+    assert.match(svg,/#118899/);
+    assert.doesNotMatch(svg,/url\(bad/);
+    assert.equal(targetAt(f,{x,y},undefined,{trackRegions:false}),undefined);
+  }
+});

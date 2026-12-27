@@ -1,14 +1,14 @@
 import {surfaceImage} from './surface.js';
 import {clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
 import {
-  Component, DestroyRef, computed, inject, input, linkedSignal, output, signal,
+  Component, DestroyRef, computed, effect, untracked, inject, input, linkedSignal, output, signal,
 } from '@angular/core';
 import {Image, Pressable, Text, View, type LayoutEvent} from '@ng-native/components';
 import {NativeGesture} from '@ng-native/components/gestures';
 import {Accessibility} from '@ng-native/device';
 import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
-import {fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
+import {cameraForView, type Position, fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
   clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, targetAt, viewport, zoom,
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
@@ -83,7 +83,7 @@ interface Level {
           [accessibilityLabel]="en() ? 'Zoom in' : 'Ampliar'" (press)="magnify(2)"><text>+</text></pressable>
         @if (scene.coordinateSpace === 'geographic' && scene.baseFeatures.length) {
           <pressable class="control" accessibilityRole="button" testID="map-rotate"
-            (press)="rotate(30)"><text>{{en() ? 'Rotate' : 'Girar'}}</text></pressable>
+            (press)="turn()"><text>{{en() ? 'Rotate' : 'Girar'}}</text></pressable>
         }
         <pressable class="control" accessibilityRole="button" testID="map-reset"
           (press)="reset()"><text>{{en() ? 'Reset' : 'Restablecer'}}</text></pressable>
@@ -326,6 +326,8 @@ interface Level {
 })
 export class NativeMap {
   readonly data = input.required<NativeMapData>();
+  /** A new focus animates the camera. Null requests the home view; undefined leaves it alone. */
+  readonly focus = input<{center: Position; zoom: number} | null>();
   /** Repaint root values without resetting camera, selection or the current drill path. */
   readonly regionData = input<readonly MapDatum[]>();
   /** Replace the root route series by stable layer and feature IDs, without losing the camera. */
@@ -344,6 +346,8 @@ export class NativeMap {
   private readonly levels = linkedSignal<Level[]>(() => [{data: this.data(), path: [], view: home()}]);
   protected readonly level = computed(() => this.levels().at(-1)!);
   private readonly source = computed(() => this.level().data);
+  private readonly center = computed(() => this.level().view.center ?? this.source().globeCenter);
+  private readonly globe = computed(() => this.source().projection==='orthographic');
   private readonly roll = computed(() => this.level().view.roll);
   protected readonly hidden = computed(() => this.level().view.hidden);
   private readonly atRoot = computed(() => !this.level().path.length);
@@ -352,8 +356,9 @@ export class NativeMap {
     const rows=this.atRoot() ? this.regionData() : undefined;
     const routes=this.atRoot() ? this.routeLayers() : undefined;
     const points=this.atRoot() ? this.pointLayers() : undefined;
-    if (!rows && !routes && !points) return source;
-    return {...source,data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
+    const globeCenter=this.center();
+    if (!rows && !routes && !points && !globeCenter) return source;
+    return {...source,globeCenter,data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
       pointLayers:points ?? source.pointLayers};
   });
   protected readonly scale = computed(() => legend(this.model()));
@@ -398,7 +403,7 @@ export class NativeMap {
   });
   protected readonly baseSvg = computed(() => {
     const result = this.base();
-    return result?.status === 'ok' ? renderBase(result.value) : '';
+    return result?.status === 'ok' ? renderBase(result.value,this.source()) : '';
   });
   protected readonly overview = computed(() => {
     const frame=this.frame();
@@ -424,8 +429,8 @@ export class NativeMap {
   });
   private readonly available = computed(() => {
     const result = this.base();
-    if (result?.status !== 'ok') return [];
-    const features = this.source().viewGeometry ? visibleMapFeatures(result.value) : result.value.baseFeatures;
+    if (result?.status !== 'ok' || this.source().trackRegions===false) return [];
+    const features = this.source().viewGeometry || this.globe() ? visibleMapFeatures(result.value) : result.value.baseFeatures;
     return features.filter(r => !r.classHidden);
   });
   protected readonly linkedRegions = computed(() => {
@@ -536,6 +541,7 @@ export class NativeMap {
   private readonly accessibility = inject(Accessibility);
   private animation?: number;
   private pan?: MapCamera;
+  private panCenter?: Position;
   private pinch?: MapFrame;
   private angle = 0;
   protected readonly pendingRoll = linkedSignal<number | undefined>(() => {
@@ -553,6 +559,18 @@ export class NativeMap {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.stop());
+    effect(()=>{
+      const focus=this.focus(),size=this.size();
+      this.source();
+      if(focus===undefined || !size) return;
+      untracked(()=>{
+        const frame=this.frame();
+        if (!frame) return;
+        if (focus===null) return this.moveCamera(frame.camera,home().camera);
+        const camera=cameraForView(frame,focus.center,focus.zoom);
+        if(camera.status==='ok') this.moveCamera(frame.camera,camera.value);
+      });
+    });
   }
 
   exportSvg(): string {
@@ -620,8 +638,15 @@ export class NativeMap {
   reset() {
     this.stop();
     this.pendingRoll.set(undefined);
-    this.update({...home(), selected: undefined});
+    this.update({...home(), selected: undefined,center:undefined});
     this.selected.emit(undefined);
+  }
+
+  protected turn() {
+    if(!this.globe()) return this.rotate(30);
+    this.stop();
+    const [longitude,latitude]=this.center()??[0,0];
+    this.update({center:[longitude+30,latitude]});
   }
 
   rotate(delta: number) {
@@ -666,27 +691,39 @@ export class NativeMap {
 
   // Keep the recognizers stable throughout a pan. At normal zoom the page owns vertical drag.
   private readonly pinchZoom = signal<number | undefined>(undefined);
-  private readonly canPan = computed(() => (this.pinchZoom() ?? this.camera().zoom) > 1);
+  private readonly canPan = computed(() => this.globe() || (this.pinchZoom() ?? this.camera().zoom) > 1);
   protected readonly gestures = computed(() => Gesture.Simultaneous(
     Gesture.Tap().maxDistance(8).runOnJS(true).onEnd((event, success) => {
       const frame = this.frame();
       if (frame && success) {
         if (this.motion()) {this.stop(); return;}
-        this.choose(targetAt(frame, event,this.surface()));
+        this.choose(targetAt(frame, event,this.surface(),this.source()));
       }
     }),
     Gesture.Hover().runOnJS(true).onUpdate(event => {
       const frame = this.frame();
-      if (frame && !this.motion()) this.hover.set(targetAt(frame, event,this.surface()));
+      if (frame && !this.motion()) this.hover.set(targetAt(frame, event,this.surface(),this.source()));
     }).onFinalize(() => this.hover.set(undefined)),
-    Gesture.Pan().enabled(this.canPan()).maxPointers(1).minDistance(8).runOnJS(true)
-      .onStart(() => { this.stop(); this.pan = this.frame()?.camera; })
+    (this.globe()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
+      .enabled(this.canPan()).maxPointers(1).runOnJS(true)
+      .onStart(() => {
+        this.stop(); this.pan = this.frame()?.camera;
+        this.panCenter=this.globe()?this.center()??[0,0]:undefined;
+      })
       .onUpdate(event => {
+        if(this.panCenter && this.pan && event.numberOfPointers===1){
+          const radius=this.frame()?.transform.scale;
+          if (!radius || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
+          const degrees=180/Math.PI/radius;
+          this.update({center:[this.panCenter[0]-event.translationX*degrees,
+            Math.max(-90,Math.min(90,this.panCenter[1]+event.translationY*degrees))]});
+          return;
+        }
         if (this.pan && event.numberOfPointers === 1 && Number.isFinite(event.translationX)
             && Number.isFinite(event.translationY)) this.update({camera: {
           zoom: this.pan.zoom, panX: this.pan.panX + event.translationX, panY: this.pan.panY + event.translationY,
         }});
-      }).onFinalize(() => { this.pan = undefined; }),
+      }).onFinalize(() => { this.pan = undefined; this.panCenter=undefined; }),
     Gesture.Pinch().runOnJS(true)
       .onStart(() => { this.stop(); this.pan = undefined; this.pinch = this.frame(); this.pinchZoom.set(this.pinch?.camera.zoom); })
       .onUpdate(event => {

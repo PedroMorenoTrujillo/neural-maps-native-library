@@ -1,3 +1,4 @@
+export type {GlobeSector} from './globe.js';
 export {NativeMap} from './native-map.js';
 export {layout, viewport, clusterCamera, legend, targetAt, regionAt, renderMapSvg, zoom} from './scene.js';
 export type {NativeMapData, NativeMapSelection, NativeMapTarget, NativeProjection} from './scene.js';
