@@ -319,3 +319,54 @@ test('controlled highlights distinguish equal IDs, captions escape XML and hide 
   assert.deepEqual(mapCaptions(f,captions).map(c=>c.id),['p']);
   assert.match(renderMapSvg(f,undefined,{captions}),/&lt;city&gt;/);
 });
+
+import {prepareRasterLayer} from '@neural-maps/core';
+import {worldTile,rasterTiles,insetView} from '../dist/presentation.js';
+
+test('z order controls both vector output and hit priority at overlapping entities',()=>{
+  const points=ok(preparePointLayer([{id:'pin',coordinate:[4,0]}],{id:'p',color:'#a5581c',radius:8}));
+  for(const zIndex of [-1,3]){
+    const model={...data,pointLayers:[points],layerOrder:[{target:{kind:'point',layerId:'p'},zIndex}]};
+    const f=ok(layout(model,380,245,0));
+    const at=point(f,4,0);
+    assert.equal(targetAt(f,at,undefined,model).kind,zIndex>0?'point':'region');
+    const svg=renderMapSvg(f,undefined,model);
+    assert.ok(svg.includes('#a5581c'));
+    assert.equal(svg.indexOf('#a5581c')>svg.indexOf('#abcdef'),zIndex>0);
+  }
+});
+
+test('raster resolves PNGs only and camera changes Core XYZ tile coverage',()=>{
+  const layer=ok(prepareRasterLayer({id:'local',urlTemplate:'/tiles/{z}/{x}/{y}.png',source:map.source,maxZoom:4}));
+  const raster={layer,grid:true,resolve:tile=>worldTile(frame,tile,true)};
+  const model={...data,raster,projection:'mercator'};
+  const base=layout(model,360,260,0), f=ok(base);
+  const tiles=rasterTiles(f,raster);
+  assert.ok(tiles.length);
+  assert.equal(tiles.length,f.rasterLayers[0].tiles.length);
+  assert.deepEqual(rasterTiles(f,{layer,resolve:()=>'<unsafe>'}),[]);
+  assert.match(renderMapSvg(f,undefined,model),/data:image\/png;base64,iVBOR/);
+  const close=ok(viewport(base,zoom(f,2)));
+  assert.ok(close.rasterLayers[0].zoom>=f.rasterLayers[0].zoom);
+});
+
+test('inset camera remains independent and screen-space hits follow Core',()=>{
+  const model={...data,insets:[{id:'small',featureIds:['east'],viewport:{x:1,y:65,width:33,height:33,units:'percent'},padding:4}]};
+  const base=layout(model,380,260,0),f=ok(base);
+  const main=viewport(base,zoom(f,1.6));
+  const result=ok(insetView(main,{id:'small',zoom:1.75}));
+  assert.equal(result.camera.zoom,1.6);
+  assert.equal(result.insets[0].frame.camera.zoom,1.75);
+  assert.equal(f.insets[0].frame.camera.zoom,1);
+  assert.match(renderMapSvg(result),/overflow="hidden"/);
+  assert.equal(regionAt(result,getMapFeature(result,'east').anchor),'east');
+});
+
+test('theme and texture preserve source geometry and reject untrusted paint',()=>{
+  const options={paint:{background:'#112233',border:'url(bad)',texture:'hatch'}};
+  const svg=renderMapSvg(frame,undefined,options);
+  assert.match(svg,/#112233/);
+  assert.match(svg,/l3 -3/);
+  assert.doesNotMatch(svg,/url\(bad/);
+  assert.equal(regionAt(frame,point(frame,4,0)),'east');
+});

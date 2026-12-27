@@ -1,3 +1,4 @@
+import {insetView,rasterTiles,paint} from './presentation.js';
 import {mapCaptions,chartAt,dragCoordinate,type PointDrag,type Highlight,type ChartHit,type MapCaption,type RegionChart} from './studio.js';
 import {surfaceImage} from './surface.js';
 import {clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
@@ -26,11 +27,18 @@ interface Level {
   imports: [Image, View, Text, Pressable, NativeGesture, NgIcon],
   template: `
     <text class="title" accessibilityRole="header">{{level().data.title}}</text>
-    <view class="plot" testID="map-plot" [style.height]="plotHeight()" (layout)="measure($event)"
+    <view class="plot" testID="map-plot" [style.backgroundColor]="background()" [style.height]="plotHeight()" (layout)="measure($event)"
           [gesture]="gestures()" [collapsable]="false">
       @if (frame(); as scene) {
         <view class="drawing" pointerEvents="none" [accessible]="false"
               [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants">
+          @for (tile of tilesXYZ();track tile.key+'-'+tile.worldColumn) {
+            <image class="layer" [testID]="'xyz-'+tile.key" resizeMode="stretch" [src]="tile.uri"
+              [style]="{left:tile.x,top:tile.y,width:tile.size+.3,height:tile.size+.3,opacity:tile.opacity}"/>
+            @if(tile.grid){
+              <text class="line-caption" [style]="{left:tile.x+4,top:tile.y+4}">{{tile.key}}</text>
+            }
+          }
           <view class="layer" testID="map-base" [style.width]="scene.width * scene.viewTransform.scale"
             [style.height]="scene.height * scene.viewTransform.scale"
             [style.left]="scene.viewTransform.offsetX" [style.top]="scene.viewTransform.offsetY">
@@ -54,6 +62,12 @@ interface Level {
           @for (label of labels(); track label.id) {
             <text class="line-caption" testID="map-line-label" [numberOfLines]="1" [allowFontScaling]="false"
               [style]="{left:label.x-label.width/2,top:label.y-8,width:label.width,transform:'rotate('+label.rotation+'deg)'}">{{label.text}}</text>
+          }
+          @for (inset of insetDrawings();track inset.id){
+            <view class="layer" [testID]="'inset-'+inset.id" [style]="{left:inset.x,top:inset.y,
+              width:inset.width,height:inset.height,overflow:'hidden',backgroundColor:'#e6f4f7',borderColor:'#345367',borderWidth:1}">
+              <ng-icon class="drawing" [svg]="inset.svg"/>
+            </view>
           }
           @for (group of groups(); track group.key) {
             <text class="count" [style.left]="group.x-18" [style.top]="group.y-9"
@@ -82,7 +96,7 @@ interface Level {
         <pressable class="control" accessibilityRole="button" testID="map-in" [disabled]="scene.camera.zoom >= scene.cameraLimits[1]"
           [accessibilityState]="{disabled:scene.camera.zoom >= scene.cameraLimits[1]}"
           [accessibilityLabel]="en() ? 'Zoom in' : 'Ampliar'" (press)="magnify(2)"><text>+</text></pressable>
-        @if (scene.coordinateSpace === 'geographic' && scene.baseFeatures.length) {
+        @if (scene.coordinateSpace === 'geographic' && scene.baseFeatures.length && !source().raster) {
           <pressable class="control" accessibilityRole="button" testID="map-rotate"
             (press)="turn()"><text>{{en() ? 'Rotate' : 'Girar'}}</text></pressable>
         }
@@ -335,6 +349,7 @@ export class NativeMap {
   readonly routeLayers = input<readonly PreparedRouteLayer[]>();
   readonly pointLayers = input<readonly PreparedPointLayer[]>();
   readonly locale = input<'es' | 'en'>('es');
+  readonly insetZoom=input<{id:string;zoom:number}>();
   readonly highlights=input<readonly Highlight[]>();
   readonly captions=input<readonly MapCaption[]>();
   readonly charts=input<readonly RegionChart[]>();
@@ -352,7 +367,7 @@ export class NativeMap {
   });
   private readonly levels = linkedSignal<Level[]>(() => [{data: this.data(), path: [], view: home()}]);
   protected readonly level = computed(() => this.levels().at(-1)!);
-  private readonly source = computed(() => this.level().data);
+  protected readonly source = computed(() => this.level().data);
   private readonly center = computed(() => this.level().view.center ?? this.source().globeCenter);
   private readonly globe = computed(() => this.source().projection==='orthographic');
   private readonly roll = computed(() => this.level().view.roll);
@@ -371,7 +386,7 @@ export class NativeMap {
   protected readonly scale = computed(() => legend(this.model()));
   protected readonly credits = computed(() => {
     const data=this.source();
-    return [...new Set([data.map.source.attribution,...(data.tileLayers??[]).map(l=>l.source.attribution),...(data.areaLayers??[]).map(l=>l.map.source.attribution)])];
+    return [...new Set([data.map.source.attribution,...(data.raster?[data.raster.layer.source.attribution]:[]),...(data.tileLayers??[]).map(l=>l.source.attribution),...(data.areaLayers??[]).map(l=>l.map.source.attribution)])];
   });
   protected regionText(id:string,name:string,value:number|null,accessible=false) {
     return this.source().formatRegion?.(id,name,value) ??
@@ -393,7 +408,7 @@ export class NativeMap {
   private readonly camera = computed(() => this.level().view.camera);
   protected readonly frame = computed(() => {
     const base = this.base();
-    const result = base && viewport(base, this.camera());
+    const result = base && insetView(viewport(base, this.camera()),this.insetZoom());
     return result?.status === 'ok' ? result.value : undefined;
   });
   protected readonly selection = computed(() => {
@@ -408,6 +423,15 @@ export class NativeMap {
     const target = this.hover(), frame = this.frame();
     return target && frame ? describe(frame, target, this.level().path) : this.selection();
   });
+  protected readonly background=computed(()=>paint(this.source().paint?.background,'#e6f4f7'));
+  protected readonly tilesXYZ=computed(()=>{
+    const frame=this.frame();
+    return frame?rasterTiles(frame,this.source().raster):[];
+  });
+  protected readonly insetDrawings=computed(()=>this.frame()?.insets.map(i=>({
+    id:i.id,x:i.bounds.left,y:i.bounds.top,width:i.frame.width,height:i.frame.height,
+    svg:renderMapSvg(i.frame,this.selection()),
+  }))??[]);
   protected readonly baseSvg = computed(() => {
     const result = this.base();
     return result?.status === 'ok' ? renderBase(result.value,this.source()) : '';
@@ -570,7 +594,7 @@ export class NativeMap {
   });
 
   private updateRoll(radians: number) {
-    if (!Number.isFinite(radians) || !this.source().map.features.length || this.source().map.coordinateSpace !== 'geographic') return;
+    if (this.source().raster || !Number.isFinite(radians) || !this.source().map.features.length || this.source().map.coordinateSpace !== 'geographic') return;
     const roll = (this.angle + radians * 180 / Math.PI) % 360;
     // Large geographic rotations reproject every vertex. Commit only the final angle.
     if (this.source().map.vertexCount > 5000) this.pendingRoll.set(roll);
@@ -673,7 +697,7 @@ export class NativeMap {
 
   rotate(delta: number) {
     this.stop();
-    if (Number.isFinite(delta) && this.source().map.coordinateSpace === 'geographic') {
+    if (!this.source().raster && Number.isFinite(delta) && this.source().map.coordinateSpace === 'geographic') {
       this.update({roll: (this.roll() + delta) % 360});
     }
   }

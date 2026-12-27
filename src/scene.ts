@@ -1,3 +1,5 @@
+import {paint,rasterSvg,type LocalRaster,type MapPaint} from './presentation.js';
+import type {MapLayerOrderEntry,MapInsetOptions,MapDrawTarget} from '@neural-maps/core';
 import {chartSvg,highlightSvg} from './studio.js';
 import {globeSvg,sectorAt,type GlobeSector} from './globe.js';
 import {surfaceImage,type NativeSurface} from './surface.js';
@@ -21,6 +23,10 @@ export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; lay
   | {kind: 'route'; layerId: string; id: string};
 
 export interface NativeMapData extends MapDecorations {
+  raster?:LocalRaster;
+  insets?:readonly MapInsetOptions[];
+  layerOrder?:readonly MapLayerOrderEntry[];
+  paint?:MapPaint;
   /** Optional first-layer surface. Other layers and original feature hits stay vector. */
   surface?: NativeSurface;
   projection?: NativeProjection;
@@ -78,6 +84,7 @@ export function home(): ViewState {
 
 export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = []) {
   const result = planMap(data.map, {
+    rasterLayers:data.raster?[data.raster.layer]:undefined,insets:data.insets,layerOrder:data.layerOrder,
     tileLayers: data.tileLayers, viewGeometry: data.viewGeometry, areaLayers: data.areaLayers,
     colorAxes: data.sharedScale ? [{
       id: 'shared', regions: true, layers: data.areaLayers?.map(l => l.id) ?? [], scale: data.sharedScale,
@@ -114,9 +121,31 @@ export function regionAt(frame: MapFrame, point: XY) {
 }
 
 export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:(pos:Position)=>number|undefined},
-    options?:Pick<NativeMapData,'sectors'|'trackRegions'>): NativeMapTarget | undefined {
+    options?:Pick<NativeMapData,'sectors'|'trackRegions'|'layerOrder'>): NativeMapTarget | undefined {
   const sector=options?.sectors && sectorAt(frame,point,options.sectors);
   if(sector!==undefined) return {kind:'region',id:sector};
+  if(options?.layerOrder) {
+    for(const entry of [...frame.stack].reverse()){
+      const t=entry.target;
+      if(t.kind==='source' && options.trackRegions!==false){
+        const id=regionAt(frame,point);
+        if(id!==undefined)return {kind:'region',id};
+      }
+      if(t.kind==='point'||t.kind==='route'){
+        const hit=t.kind==='point'?hitTestPoint(frame,point.x,point.y,0,t.layerId):hitTestRoute(frame,point.x,point.y,0,t.layerId);
+        if(hit)return {kind:t.kind,id:hit.id,layerId:t.layerId};
+      }
+      if(t.kind==='area'){
+        const hit=hitTestArea(frame,point.x,point.y,t.layerId,0);
+        if(hit)return {kind:'area',id:hit.feature.id,layerId:t.layerId};
+      }
+      if(t.kind==='tile'){
+        const hit=hitTestTile(frame,point.x,point.y);
+        if(hit?.layerId===t.layerId)return {kind:'tile',id:hit.id,layerId:t.layerId};
+      }
+    }
+    return;
+  }
   const marker = hitTestPoint(frame, point.x, point.y, 0);
   if (marker) return {kind: 'point', id: marker.id, layerId: marker.layerId};
   const route = hitTestRoute(frame, point.x, point.y, 0);
@@ -185,14 +214,15 @@ function markerPath(point: PlannedPoint, active: boolean, images?: MapDecoration
   return `<path transform="translate(${point.x},${point.y})" d="${d}" fill="${image ? 'none' : point.color}" fill-opacity="${point.opacity}" stroke="${stroke}" stroke-width="${width}" fill-rule="evenodd"/>`;
 }
 
-function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string) {
+function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string, only?:MapDrawTarget) {
   const parts: string[] = [];
-  if (target?.kind === 'region') {
+  if (!only && target?.kind === 'region') {
     const region = getMapFeature(frame, target.id);
     const edge = region?.boundaryPath ?? region?.path;
     if (edge) parts.push(`<path d="${edge}" fill="none" stroke="#f59e0b" stroke-width="3"/>`);
   }
   for (const layer of frame.tileLayers) {
+    if(only && (only.kind!=='tile'||only.layerId!==layer.id))continue;
     for (const base of layer.points) {
       const tile=getTilePoint(frame,layer.id,base.id);
       if (!tile) continue;
@@ -201,6 +231,7 @@ function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: Reado
     }
   }
   for (const layer of frame.areaLayers) {
+    if(only && (only.kind!=='area'||only.layerId!==layer.id))continue;
     const style = layer.style;
     const dash = style.dash.length ? ` stroke-dasharray="${style.dash.join(' ')}"` : '';
     for (const base of layer.features) {
@@ -215,11 +246,13 @@ function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: Reado
     }
   }
   for (const layer of frame.routeLayers) {
+    if(only && (only.kind!=='route'||only.layerId!==layer.id))continue;
     for (const route of layer.routes) {
       parts.push(routeSvg(route, target?.kind === 'route' && target.layerId === layer.id && target.id === route.id));
     }
   }
   for (const layer of frame.pointLayers) {
+    if(only && (only.kind!=='point'||only.layerId!==layer.id))continue;
     for (const point of layer.points) {
       const anchor = point.clusterAnchor;
       if (anchor && (point.clusterOffset?.x || point.clusterOffset?.y)) {
@@ -234,13 +267,24 @@ function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: Reado
   return parts.join('');
 }
 
-export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string, options:MapDecorations={}) {
-  const content = foreground(frame, options.highlights?undefined:target, positions, images, surfaceId)+highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts);
+type Presentation=MapDecorations & Pick<NativeMapData,'paint'|'layerOrder'|'raster'>;
+function ordered(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation){
+  const layers=frame.stack.map(({target:t})=>t.kind==='source'?polygons(frame,false,options)
+    :foreground(frame,target,undefined,options.images,undefined,t));
+  if(target?.kind==='region') {
+    const r=getMapFeature(frame,target.id);
+    if(r?.path)layers.push(`<path d="${r.path}" fill="none" stroke="#f59e0b" stroke-width="3"/>`);
+  }
+  return layers.join('');
+}
+
+export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string, options:Presentation={}) {
+  const content = (options.layerOrder?ordered(frame,target,options):foreground(frame, options.highlights?undefined:target, positions, images, surfaceId))+highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts);
   return content ? svg(frame, content) : '';
 }
 
 // Only Core-generated geometry and hex paints enter SVG. Labels stay in native Text.
-function polygons(frame: MapFrame, baseOnly = false) {
+function polygons(frame: MapFrame, baseOnly = false,options?:Presentation) {
   const paths: string[] = [];
   for (const base of visibleMapFeatures(frame)) {
     const region = baseOnly ? base : getMapFeature(frame, base.id);
@@ -248,20 +292,34 @@ function polygons(frame: MapFrame, baseOnly = false) {
     const fill = /^#[0-9a-f]{6}$/i.test(region.color) ? region.color : '#b4c5d2';
 
     const outline = region.boundaryPath ?? region.path;
-    paths.push(`<path fill-rule="evenodd" d="${region.path}" fill="${fill}"/>`);
-    if (outline) paths.push(`<path d="${outline}" fill="none" stroke="#ffffff" stroke-width="${frame.baseFeatures.length > 40 ? 0.4 : 1.5}"/>`);
+    if(!options?.raster) paths.push(`<path fill-rule="evenodd" d="${region.path}" fill="${fill}"/>`);
+    if (outline) paths.push(`<path d="${outline}" fill="none" stroke="${paint(options?.paint?.border,'#ffffff')}" stroke-width="${frame.baseFeatures.length > 40 ? 0.4 : 1.5}"/>`);
+  }
+  if(options?.paint?.texture){
+    const step=Math.max(9,Math.ceil(Math.max(frame.width,frame.height)/85));
+    const marks:string[]=[];
+    for(let y=step/2;y<frame.height;y+=step)for(let x=step/2;x<frame.width;x+=step){
+      if(hitTestMap(frame,x,y))marks.push('M'+x+' '+y+(options.paint.texture==='dots'?'h.2':'l3 -3'));
+    }
+    if(marks.length)paths.push(`<path d="${marks.join('')}" stroke="${paint(options.paint.border,'#ffffff')}" stroke-width="1.8" stroke-linecap="round" fill="none"/>`);
   }
   return paths.join('');
 }
 
 // Draw the base once. The native host applies Core's viewTransform without reparsing every polygon.
-export function renderBase(frame: MapFrame, options?:Pick<NativeMapData,'sectors'|'activeSector'>) {
-  return svg(frame, globeSvg(frame,options?.sectors,options?.activeSector)+polygons(frame, true));
+export function renderBase(frame: MapFrame, options?:Presentation & Pick<NativeMapData,'sectors'|'activeSector'>) {
+  if(options?.layerOrder)return svg(frame,'');
+  return svg(frame, globeSvg(frame,options?.sectors,options?.activeSector)+polygons(frame, true,options));
 }
 
-export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: MapDecorations & Pick<NativeMapData,'surface'|'areaLayers'|'sharedScale'|'sectors'|'activeSector'> = {}): string {
+export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: Presentation & Pick<NativeMapData,'surface'|'areaLayers'|'sharedScale'|'sectors'|'activeSector'> = {}): string {
   const target = typeof selected === 'string' ? {kind: 'region' as const, id: selected} : selected;
   const raster=surfaceImage(frame,options);
   const image=raster ? `<image href="${raster.uri}" width="${frame.width}" height="${frame.height}" opacity="${raster.opacity}" preserveAspectRatio="none"/>` : '';
-  return svg(frame, globeSvg(frame,options.sectors,options.activeSector) + polygons(frame) + image + foreground(frame, options.highlights?undefined:target, undefined, options.images, raster?.id) + highlightSvg(frame,options.highlights) + chartSvg(frame,options.charts) + decorationSvg(frame, options));
+  const background=options.paint?`<path d="M0 0H${frame.width}V${frame.height}H0Z" fill="${paint(options.paint.background,'#e6f4f7')}"/>`:'';
+  const content=options.layerOrder?ordered(frame,target,options):polygons(frame,false,options)+image+
+    foreground(frame,options.highlights?undefined:target,undefined,options.images,raster?.id);
+  const insets=frame.insets.map(i=>`<svg x="${i.bounds.left}" y="${i.bounds.top}" width="${i.frame.width}" height="${i.frame.height}" overflow="hidden"><path d="M0 0H${i.frame.width}V${i.frame.height}H0Z" fill="#e6f4f7"/>${polygons(i.frame)+foreground(i.frame,target)}</svg>`).join('');
+  return svg(frame,background+rasterSvg(frame,options.raster)+globeSvg(frame,options.sectors,options.activeSector)+content+
+    highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts)+decorationSvg(frame,options)+insets);
 }
