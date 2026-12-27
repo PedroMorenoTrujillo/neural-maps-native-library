@@ -4,7 +4,7 @@ import {chartSvg,highlightSvg} from './studio.js';
 import {globeSvg,sectorAt,type GlobeSector} from './globe.js';
 import {surfaceImage,type NativeSurface} from './surface.js';
 import {isPreparedPointImage} from '@neural-maps/core';
-import {isLocalPng, decorationSvg, decorationMarkup, imageBoxes, labelsFor, type MapDecorations} from './decorations.js';
+import {clusterSvg,isLocalPng, decorationSvg, decorationMarkup, imageBoxes, labelsFor, type MapDecorations} from './decorations.js';
 import {
   getTilePoint, hitTestTile, pixelToSourceCoordinate, type PreparedTileLayer, type Position,
   hitTestArea, getAreaFeature, type PreparedAreaLayer,
@@ -39,6 +39,15 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
   description?: string;
   showControls?: boolean;
+  annotationSources?: import('./exports.js').AnnotationSources;
+  showLabels?: boolean;
+  showLegend?: boolean;
+  legendPosition?: 'top-right' | 'bottom-left';
+  layerLabels?: Readonly<Record<string,string>>;
+  camera?: MapCamera;
+  selectedId?: string | null;
+  selectedArea?: {layerId:string;featureId:string} | null;
+  preserveViewOnUpdate?: boolean;
   clusterZoom?: boolean;
   interaction?: MapInteractionOptions;
   /** Default auto gives one-finger scrolling to the page at 1×. */
@@ -96,12 +105,13 @@ export interface ViewState {
   center?: Position;
   selected?: NativeMapTarget;
   hidden: readonly number[];
+  hiddenLayers?: readonly string[];
 }
 
 export function home(data?: NativeMapData): ViewState {
   const limits = data?.zoomLimits;
   const zoom = limits ? Math.max(limits[0], Math.min(1, limits[1])) : 1;
-  return {hidden: data?.hiddenColorClasses?.regions ?? [], camera: {zoom, panX: 0, panY: 0}, roll: 0};
+  return {hiddenLayers:data?.hiddenLayers,hidden: data?.hiddenColorClasses?.regions ?? [], camera: {zoom, panX: 0, panY: 0}, roll: 0};
 }
 
 export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = data.hiddenColorClasses?.regions ?? []) {
@@ -359,6 +369,21 @@ export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positio
 // Only Core-generated geometry and hex paints enter SVG. Labels stay in native Text.
 function polygons(frame: MapFrame, baseOnly = false,options?:Presentation) {
   const paths: string[] = [];
+  // A full-resolution globe can have hundreds of native path views. Adjacent
+  // disjoint polygons with identical paint share one path. Flush at any overlap
+  // (including the stroke and miter margin) so even-odd holes and draw order
+  // cannot change. Keep the original Core paths, including every vertex.
+  const strokeWidth=frame.baseFeatures.length>40 ? 0.4 : 1.5;
+  const stroke='stroke="'+paint(options?.paint?.border,'#ffffff')+'" stroke-width="'+strokeWidth+'"';
+  const batch=baseOnly && frame.projection==='orthographic';
+  const pending:string[]=[], boxes:NonNullable<MapFrame['baseFeatures'][number]['bounds']>[]=[];
+  const gap=strokeWidth*4+2;
+  let color='';
+  const flush=()=>{
+    if (!pending.length) return;
+    paths.push(`<path fill-rule="evenodd" d="${pending.join(' ')}" fill="${color}" ${stroke}/>`);
+    pending.length=boxes.length=0;
+  };
   for (const base of visibleMapFeatures(frame)) {
     const region = baseOnly ? base : getMapFeature(frame, base.id);
     if (!region || !region.path || region.classHidden) continue;
@@ -367,7 +392,16 @@ function polygons(frame: MapFrame, baseOnly = false,options?:Presentation) {
     const outline = region.boundaryPath ?? region.path;
     // A single SVG path can paint fill and stroke unless Core clipped a
     // virtual edge (horizon or date line). Never stroke a synthetic seam.
-    const stroke = 'stroke="'+paint(options?.paint?.border,'#ffffff')+'" stroke-width="'+(frame.baseFeatures.length > 40 ? 0.4 : 1.5)+'"';
+    if (batch && !options?.raster && outline===region.path && region.bounds) {
+      const b=region.bounds;
+      if (color!==fill || boxes.length>=32 || boxes.some(a=>
+        b.left<=a.right+gap && b.right>=a.left-gap && b.top<=a.bottom+gap && b.bottom>=a.top-gap)) flush();
+      color=fill;
+      pending.push(region.path);
+      boxes.push(b);
+      continue;
+    }
+    flush();
     if (!options?.raster && outline === region.path) {
       paths.push(`<path fill-rule="evenodd" d="${region.path}" fill="${fill}" ${stroke}/>`);
     } else {
@@ -375,6 +409,7 @@ function polygons(frame: MapFrame, baseOnly = false,options?:Presentation) {
       if (outline) paths.push(`<path d="${outline}" fill="none" ${stroke}/>`);
     }
   }
+  flush();
   if(typeof options?.paint?.texture==='string'){
     const step=Math.max(9,Math.ceil(Math.max(frame.width,frame.height)/85));
     const marks:string[]=[];
@@ -407,5 +442,5 @@ export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarge
     foreground(frame,options.highlights?undefined:target,undefined,options.images,raster?.id,undefined,options.surface?.showSourceBorders);
   const insets=frame.insets.map(i=>`<svg x="${i.bounds.left}" y="${i.bounds.top}" width="${i.frame.width}" height="${i.frame.height}" overflow="hidden"><path d="M0 0H${i.frame.width}V${i.frame.height}H0Z" fill="#e6f4f7"/>${polygons(i.frame)+foreground(i.frame,target)}</svg>`).join('');
   return svg(frame,metadata+background+tiles+globeSvg(frame,options.sectors,options.activeSector)+content+
-    highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts)+(options.layerOrder?'':decorationSvg(frame,options))+insets);
+    highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts)+(options.layerOrder?'':decorationSvg(frame,options))+(options.showLabels===false?'':clusterSvg(frame))+insets);
 }

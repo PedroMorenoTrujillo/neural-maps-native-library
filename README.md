@@ -200,3 +200,37 @@ Use `touchInteraction: 'page'` to scroll across a zoomed map while keeping taps 
 After layout, use `getFrame()`, `getData()`, `setCamera(camera)`, `setView(center, zoom, animate)` or `fitBounds(bounds, options)`. The three setters return Core results, including `NO_FRAME` before measurement. Subscribe to `cameraChange` and `hovered`. During zoom the vector drawing scales from its initial size. At rest it redraws within twice the viewport width and height. Picking follows the Core camera.
 
 `exportCsv()` returns current-level regions. Pass `'areas'`, `'points'`, `'routes'` or `'tiles'` for layer records. Exports distinguish zero, null and missing measurements, retain individual cluster members and guard spreadsheet formula prefixes in text. The consumer controls data permissions and where to send the text.
+
+## Estado y exportación · State and export
+
+```html
+<neu-native-map #map [data]="atlas()" [camera]="camera()" [selectedTarget]="target()"
+  (cameraChange)="camera.set($event)" (selected)="target.set($event ?? null)" />
+```
+
+**ES**. En la raíz, `[camera]` y `[selectedTarget]` delegan los cambios al consumidor. La propuesta solo aparece en el mapa cuando actualizas la entrada. Usa `undefined` para gestión local y `null` para selección controlada vacía. En los datos de cada nivel también puedes definir `camera`, `selectedId` o `selectedArea: {layerId, featureId}`. El resultado de un setter de cámara describe la propuesta. Consulta `getFrame()` para leer la vista aplicada. Para reemplazar datos activa `preserveViewOnUpdate`. Conserva la vista raíz si Core puede reproyectar el centro en el mismo espacio y ajustar el zoom. Para conservar una ruta de detalle, actualiza valores por `[regionData]` en lugar de reemplazar el modelo.
+
+**EN**. The parent owns root camera and selection when the inputs are set. Commit proposals by updating the inputs. Pass `undefined` for local control or `null` to control an empty selection. Level data can also specify `camera`, `selectedId` or `selectedArea: {layerId, featureId}`. Camera setters return proposals. Read the actual view with `getFrame()`. Opt in to `preserveViewOnUpdate` to retain the root center and constrained zoom across compatible data changes. The view resets when the transformed center is unavailable. Use `[regionData]` for value changes that should preserve a drill path.
+
+```ts
+const off = map.subscribe(event => console.log(event.type, event.sequence), {
+  types: ['camera', 'selection', 'visibility', 'colorClass', 'restore']
+})
+const saved = map.captureState()
+map.hideTooltip()
+const restored = map.restoreState(saved)
+off()
+```
+
+**ES**. Usa una instantánea del mismo componente, con el mapa raíz y el recorrido originales, en modo local. Comprueba `restored.status`. La instantánea es para la sesión y no se serializa. Ocultar el tooltip conserva la selección. Los errores de suscriptores salen por `eventError`. Cambia capas con `setLayerVisibility(id, visible)` y clases con `setColorClassVisibility('regions', index, visible)`. Observa `layerVisibilityChange` y `colorClassVisibilityChange`. Activa `showLegend` para la lista de capas, con `layerLabels` y `legendPosition` (`top-right` o `bottom-left`). El valor falso oculta también las escalas. `showLabels` permite nombres regionales automáticos en ausencia de etiquetas explícitas. El valor falso oculta también recuentos, rótulos de líneas y teselas.
+
+**EN**. Restore a session snapshot on the same uncontrolled component, root map and drill path. Check `restored.status`. Snapshots are opaque and cannot be serialized. Hiding a tooltip keeps the selection. Subscriber failures reach `eventError`. Observe `layerVisibilityChange` and `colorClassVisibilityChange` when calling `setLayerVisibility(id, visible)` and `setColorClassVisibility('regions', index, visible)`. Enable `showLegend` for the layer key with `layerLabels` and `legendPosition` (`top-right` or `bottom-left`). False hides scales too. Enable `showLabels` for automatic region names when captions are absent. False hides captions, cluster counts, line and tile labels.
+
+**ES**. `exportColorLegendSvg()` y `exportBubbleLegendSvg()` devuelven SVG o texto vacío si falta la leyenda. `exportAnnotationsJson()` incluye solo los identificadores elegidos en `annotationSources` para etiquetas, conectores y polígonos de un anillo. La exportación PNG requiere que la aplicación aporte una función nativa de confianza que capture solo la vista medida y devuelva base64. Espera al fin de las animaciones y comprueba la licencia del ráster. Sin autorización de exportación, la captura remota se rechaza.
+
+**EN**. `exportColorLegendSvg()` and `exportBubbleLegendSvg()` return SVG or an empty string when unavailable. `exportAnnotationsJson()` includes only the caption IDs, connector layers and single-ring polygon layers named in `annotationSources`. Supply a trusted native plot capture adapter for `exportPng`. Wait for rendering to settle. Remote rasters require explicit export permission. The optional example below uses the app's own native module and returns a PNG data URI in memory.
+
+```ts
+import {captureRef} from 'react-native-view-shot'
+const uri = await map.exportPng(tag => captureRef(tag, {format: 'png', result: 'base64'}))
+```

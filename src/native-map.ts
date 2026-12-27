@@ -1,11 +1,14 @@
+import {annotationsJson,capturePng,legendSvg,type NativePngCapture} from './exports.js';
+import {NgTemplateOutlet} from '@angular/common';
+import {HostEngine} from '@ng-native/fabric';
 import {exportMapCsv, exportAreasCsv, exportTilesCsv, exportRoutesCsv, exportPointsCsv, type NativeCsvSource} from './csv.js';
 import {TileSession} from './remote.js';
 import {insetView,textureImage,rasterTiles,paint,type InsetCamera} from './presentation.js';
 import {mapCaptions,chartAt,dragCoordinate,type PointDrag,type Highlight,type ChartHit,type MapCaption,type RegionChart} from './studio.js';
 import {surfaceImage} from './surface.js';
-import {clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
+import {clusterLabels,clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
 import {
-  Component, DestroyRef, computed, effect, untracked, inject, input, linkedSignal, output, signal,
+  Component, DestroyRef, ElementRef, viewChild, computed, effect, untracked, inject, input, linkedSignal, output, signal,
 } from '@angular/core';
 import {Image, Pressable, Text, View, type LayoutEvent} from '@ng-native/components';
 import {NativeGesture} from '@ng-native/components/gestures';
@@ -18,21 +21,33 @@ import {
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
-interface Level {
-  data: NativeMapData;
-  path: readonly string[];
-  view: ViewState;
-}
+import {NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type NativeMapSnapshot, type ClassVisibility} from './state.js';
 
 @Component({
   selector: 'neu-native-map',
-  imports: [Image, View, Text, Pressable, NativeGesture, NgIcon],
+  imports: [NgTemplateOutlet, Image, View, Text, Pressable, NativeGesture, NgIcon],
   template: `
     <text class="title" accessibilityRole="header">{{level().data.title}}</text>
     @if (source().description; as description) {
       <text testID="map-description" class="source">{{description}}</text>
     }
-    <view class="plot" testID="map-plot" [style.backgroundColor]="background()" [style.height]="plotHeight()" (layout)="measure($event)" [collapsable]="false">
+    <ng-template #layerKey>
+      @if (frame(); as scene) {
+        @if (source().showLegend && scene.layers.length) {
+          <view class="row" testID="map-layers" [style.justifyContent]="source().legendPosition==='top-right'?'flex-end':'flex-start'">
+            @for (layer of scene.layers; track layer.id) {
+              <pressable class="key" accessibilityRole="button" [testID]="'map-layer-'+layer.id"
+                [accessibilityState]="{selected:layer.visible}" (press)="setLayerVisibility(layer.id,!layer.visible)">
+                <view class="swatch" [style.backgroundColor]="layer.visible ? layer.color : '#b5c3cd'"/>
+                <text class="label">{{source().layerLabels?.[layer.id] ?? layer.name}}</text>
+              </pressable>
+            }
+          </view>
+        }
+      }
+    </ng-template>
+    @if (source().legendPosition==='top-right') { <ng-container [ngTemplateOutlet]="layerKey"/> }
+    <view #plot class="plot" testID="map-plot" [style.backgroundColor]="background()" [style.height]="plotHeight()" (layout)="measure($event)" [collapsable]="false">
       <view class="drawing" [gesture]="gestures()" [collapsable]="false">
       @if (frame(); as scene) {
         <view class="drawing" pointerEvents="none" [accessible]="false"
@@ -128,7 +143,9 @@ interface Level {
           }
           }
           @for (group of groups(); track group.key) {
-            <text class="count" [style.left]="group.x-18" [style.top]="group.y-9"
+            <text class="count" [testID]="'cluster-count-'+group.layerId+'-'+group.id"
+              [style]="{left:group.x-group.width/2,top:group.y-group.height/2,width:group.width,
+                height:group.height,fontSize:group.size,lineHeight:group.height,color:group.color}"
               [allowFontScaling]="false">{{group.count}}</text>
           }
         </view>
@@ -159,6 +176,7 @@ interface Level {
         </view>
       }
     </view>
+    @if (source().legendPosition!=='top-right') { <ng-container [ngTemplateOutlet]="layerKey"/> }
     @if (frame(); as scene) {
       @if (source().showControls !== false) {
       <view class="row">
@@ -219,7 +237,7 @@ interface Level {
         <pressable class="control" testID="map-back" accessibilityRole="button"
           (press)="back()"><text>{{en() ? 'Back' : 'Volver'}}</text></pressable>
       }
-      @if (scale(); as colors) {
+      @if (source().showLegend!==false && scale(); as colors) {
         <view class="row" testID="map-legend">
           @for (entry of colors.classes; track entry.index) {
             <pressable class="key" accessibilityRole="button" [testID]="'map-class-'+entry.index"
@@ -240,7 +258,7 @@ interface Level {
       }
       @for (layer of scene.tileLayers; track layer.id) {
         <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
-        @if (tileScales().get(layer.id); as legend) {
+        @if (source().showLegend!==false && tileScales().get(layer.id); as legend) {
           <view class="row" [testID]="'map-scale-'+layer.id">
             @for (entry of legend.classes; track entry.index) {
               <view class="tick"><view class="swatch" [style.backgroundColor]="entry.color"/>
@@ -265,7 +283,7 @@ interface Level {
       }
       @for (layer of scene.areaLayers; track layer.id) {
         <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
-        @if (areaScales().get(layer.id); as areaScale) {
+        @if (source().showLegend!==false && areaScales().get(layer.id); as areaScale) {
           <view class="row" [testID]="'map-scale-'+layer.id">
             @for (tick of areaScale.ticks; track tick.offset) {
               <view class="tick"><view class="swatch" [style.backgroundColor]="tick.color"/>
@@ -311,7 +329,7 @@ interface Level {
       }
       @for (layer of scene.pointLayers; track layer.id) {
         <text class="subtitle">{{layer.name}} · {{layer.visibleCount}} / {{layer.totalCount}}</text>
-        @if (references().get(layer.id); as reference) {
+        @if (source().showLegend!==false && references().get(layer.id); as reference) {
           <view class="row" [testID]="'map-size-'+layer.id">
             @for (tick of reference.sizes; track tick.value) {
               <view class="tick">
@@ -429,6 +447,16 @@ interface Level {
 })
 export class NativeMap {
   readonly data = input.required<NativeMapData>();
+  readonly controlledCamera = input<MapCamera>(undefined,{alias:'camera'});
+  readonly selectedTarget = input<NativeMapTarget | null>();
+  readonly layerVisibilityChange = output<readonly string[]>();
+  readonly colorClassVisibilityChange = output<ClassVisibility>();
+  readonly eventError = output<unknown>();
+  private readonly events = new NativeEvents();
+  readonly subscribe = this.events.subscribe.bind(this.events);
+  private notify(event:NativeMapEventDetail) {
+    this.events.emit(event,()=>this.frame(),error=>this.eventError.emit(error));
+  }
   /** A new focus animates the camera. Null requests the home view; undefined leaves it alone. */
   readonly focus = input<{center: Position; zoom: number} | null>();
   /** Repaint root values without resetting camera, selection or the current drill path. */
@@ -464,7 +492,10 @@ export class NativeMap {
     if (override !== undefined && Number.isFinite(override)) return Math.max(120, override);
     return Math.max(232, Math.min(420, Math.round((this.size()?.width ?? 368)*0.75)));
   });
-  private readonly levels = linkedSignal<Level[]>(() => [{data: this.data(), path: [], view: home(this.data())}]);
+  private readonly levels = linkedSignal<NativeMapData,Level[]>({
+    source:this.data,
+    computation:(data,previous)=>updateLevels(data,previous?.value,untracked(this.size)),
+  });
   protected readonly level = computed(() => this.levels().at(-1)!);
   protected readonly source = computed(() => this.level().data);
   private readonly center = computed(() => this.level().view.center ?? this.source().globeCenter);
@@ -472,6 +503,7 @@ export class NativeMap {
   private readonly roll = computed(() => this.level().view.roll);
   protected readonly hidden = computed(() => this.level().view.hidden);
   private readonly atRoot = computed(() => !this.level().path.length);
+  private readonly hiddenLayers = computed(() => this.level().view.hiddenLayers);
   private readonly model = computed(() => {
     const source=this.source();
     const rows=this.atRoot() ? this.regionData() : undefined;
@@ -479,8 +511,9 @@ export class NativeMap {
     const areas=this.atRoot()?this.areaLayers():undefined;
     const points=this.atRoot() ? this.pointLayers() : undefined;
     const globeCenter=this.center();
-    if (!rows && !routes && !points && !globeCenter && !areas) return source;
-    return {...source,globeCenter,data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
+    const hiddenLayers=this.hiddenLayers();
+    if (!rows && !routes && !points && !globeCenter && !areas && hiddenLayers===source.hiddenLayers) return source;
+    return {...source,globeCenter,hiddenLayers,data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
       pointLayers:points ?? source.pointLayers,areaLayers:areas??source.areaLayers};
   });
   protected readonly scale = computed(() => legend(this.model()));
@@ -492,8 +525,10 @@ export class NativeMap {
     return this.source().formatRegion?.(id,name,value) ??
       (name+(value!=null ? ' · '+this.format(value) : accessible ? (this.en()?' · No data':' · Sin datos') : ''));
   }
+  private readonly tooltipHidden=linkedSignal(()=>{this.preview();return false;});
+  hideTooltip() { this.tooltipHidden.set(true); }
   protected tooltipEnabled(item:NativeMapSelection) {
-    return allows(this.source().interaction,item,'tooltip');
+    return !this.tooltipHidden() && allows(this.source().interaction,item,'tooltip');
   }
   protected selectable(kind:NativeMapTarget['kind'],layerId?:string) {
     return allows(this.source().interaction,{kind,layerId},'selection');
@@ -511,16 +546,30 @@ export class NativeMap {
     const size = this.size();
     return size && layout(this.model(), size.width, size.height, this.roll(), this.hidden());
   });
-  private readonly camera = computed(() => this.level().view.camera);
+  private readonly externalCamera = computed(() =>
+    (this.atRoot() ? this.controlledCamera() : undefined) ?? this.source().camera);
+  private readonly camera = computed(() => this.externalCamera() ?? this.level().view.camera);
+  private readonly externalSelection = computed<NativeMapTarget | null | undefined>(() => {
+    if (this.atRoot() && this.selectedTarget()!==undefined) return this.selectedTarget();
+    const {selectedId,selectedArea}=this.source();
+    if (selectedArea) return {kind:'area',layerId:selectedArea.layerId,id:selectedArea.featureId};
+    if (selectedId!=null) return {kind:'region',id:selectedId};
+    return selectedArea===null || selectedId===null ? null : undefined;
+  });
   protected readonly frame = computed(() => {
     const base = this.base();
-    let result=base && viewport(base,this.camera());
+    const camera=this.camera();
+    const planned=base?.status==='ok'?base.value.camera:undefined;
+    let result=base && (planned && planned.zoom===camera.zoom && planned.panX===camera.panX && planned.panY===camera.panY ?
+      base : viewport(base,camera));
     if(result)for(const camera of this.insetCameras().values())result=insetView(result,camera);
     return result?.status === 'ok' ? result.value : undefined;
   });
   protected readonly selection = computed(() => {
     const {view, path} = this.level(), frame = this.frame();
-    return frame && view.selected ? describe(frame, view.selected, path) : undefined;
+    const controlled=this.externalSelection();
+    const target=controlled===undefined ? view.selected : controlled;
+    return frame && target ? describe(frame, target, path) : undefined;
   });
   protected readonly hover = linkedSignal<NativeMapTarget | undefined>(() => {
     this.frame();
@@ -568,6 +617,7 @@ export class NativeMap {
       const cameraState={id,...result.value.camera};
       this.insetCameras.update(all=>new Map(all).set(id,cameraState));
       this.insetCameraChange.emit(cameraState);
+      this.notify({type:'camera',viewId:id,camera:result.value.camera,applied:true});
     };
     const map=this;
     return Gesture.Simultaneous(
@@ -672,8 +722,13 @@ export class NativeMap {
   });
   private readonly decorations=computed(()=>{
     const source=this.source();
+    const explicit=this.captions()??source.captions;
+    const captions=source.showLabels===false ? undefined : explicit ?? (source.showLabels
+      ? this.available().map(r=>({id:r.id,text:r.name,target:{kind:'region' as const,id:r.id}})) : undefined);
     return {...source,areaLayers:this.model().areaLayers,highlights:this.highlights()??source.highlights,
-      captions:this.captions()??source.captions,charts:this.charts()??source.charts};
+      captions,charts:this.charts()??source.charts,
+      tileLabels:source.showLabels!==false && source.tileLabels,
+      lineLabels:source.showLabels!==false && source.lineLabels};
   });
   protected readonly layers=computed(()=>{
     const frame=this.frame();
@@ -708,7 +763,7 @@ export class NativeMap {
   });
   protected readonly tiles = computed(() => {
     const frame=this.frame();
-    return frame && this.source().tileLabels ? tileLabels(frame) : [];
+    return frame && this.decorations().tileLabels ? tileLabels(frame) : [];
   });
   protected readonly tileScales = computed(() => new Map((this.source().tileLayers??[]).map(layer=>{
     const values=layer.data.flatMap(d=>d.value==null?[]:[d.value]);
@@ -720,11 +775,12 @@ export class NativeMap {
   }
   protected readonly labels = computed(() => {
     const frame = this.frame();
-    return frame ? [...mapCaptions(frame,this.decorations().captions),...(this.source().lineLabels?lineLabels(frame):[])] : [];
+    return frame ? [...mapCaptions(frame,this.decorations().captions),...(this.decorations().lineLabels?lineLabels(frame):[])] : [];
   });
-  protected readonly groups = computed(() =>
-    this.frame()?.pointLayers.flatMap(layer => layer.points.filter(point => point.count > 1 && point.clusterLabel !== false)
-      .map(p=>({...p,key:JSON.stringify([layer.id,p.id]),...this.positions()?.get(JSON.stringify([layer.id,p.id]))}))) ?? []);
+  protected readonly groups = computed(()=>{
+    const frame=this.frame();
+    return frame && this.source().showLabels!==false ? clusterLabels(frame,this.positions()) : [];
+  });
   protected groupName(count: number) {
     return this.en() ? count+' points' : count+' puntos';
   }
@@ -797,11 +853,105 @@ export class NativeMap {
     return active?.kind === kind && active.layerId === layer && active.id === id;
   }
 
-  protected toggleClass(index: number) {
+  private readonly snapshots = new WeakMap<NativeMapSnapshot,readonly Level[]>();
+
+  captureState(): NativeMapSnapshot {
+    const {view,path}=this.level();
+    const target=this.externalSelection()===undefined ? view.selected : this.externalSelection();
+    const snapshot:NativeMapSnapshot=Object.freeze({
+      path:Object.freeze([...path]), camera:Object.freeze({...this.camera()}),
+      selection:target ? Object.freeze({...target}) : null, roll:view.roll,
+      hiddenLayers:Object.freeze([...(view.hiddenLayers??[])]),
+      hiddenClasses:Object.freeze([...view.hidden]),
+      insets:Object.freeze([...this.insetCameras().values()].map(c=>Object.freeze({...c}))),
+    });
+    this.snapshots.set(snapshot,this.levels());
+    return snapshot;
+  }
+
+  private invalidState(message:string) {
+    return {status:'invalid',diagnostic:{code:'INVALID_VIEW_STATE',path:'view',message}} as const;
+  }
+
+  restoreState(snapshot:NativeMapSnapshot): MapResult<MapFrame> {
+    const saved=this.snapshots.get(snapshot);
+    if (!saved || saved[0].data.map!==this.data().map)
+      return this.invalidState('Use a snapshot of this component and root map.');
+    if (this.externalCamera() || this.externalSelection()!==undefined || this.insetZoom())
+      return this.invalidState('Release controlled inputs before restoring local state.');
+    const stack:Level[]=[];
+    let data:NativeMapData|undefined=this.data();
+    for (const previous of saved) {
+      if (previous.path.length) data=data?.children?.get(previous.path.at(-1)!);
+      if (!data || data.map!==previous.data.map || data.camera ||
+          data.selectedId!==undefined || data.selectedArea!==undefined)
+        return this.invalidState('The drill path changed or is controlled.');
+      stack.push({...previous,data});
+    }
+    const current=stack.at(-1)!;
+    const size=this.size();
+    if (!size) return this.unavailable();
+    const view={...current.view,camera:snapshot.camera,selected:snapshot.selection??undefined};
+    const root=stack.length===1;
+    const model={...current.data,globeCenter:view.center??current.data.globeCenter,hiddenLayers:view.hiddenLayers,
+      ...(root ? {data:this.regionData()??current.data.data,areaLayers:this.areaLayers()??current.data.areaLayers,
+        routeLayers:this.routeLayers()??current.data.routeLayers,pointLayers:this.pointLayers()??current.data.pointLayers}: {})};
+    let checked=viewport(layout(model,size.width,size.height,view.roll,view.hidden),view.camera);
+    for(const camera of snapshot.insets) checked=insetView(checked,camera);
+    if (checked.status!=='ok') return checked;
+    if (view.selected && !describe(checked.value,view.selected,current.path))
+      return this.invalidState('The saved selection is no longer available.');
     this.stop();
-    const hidden = this.hidden();
-    this.update({hidden: hidden.includes(index) ? hidden.filter(i => i !== index) : [...hidden, index]});
+    this.levels.set([...stack.slice(0,-1),{...current,view}]);
+    this.insetCameras.set(new Map(snapshot.insets.map(camera=>[camera.id,camera])));
+    this.tooltipHidden.set(false);
+    this.notify({type:'restore'});
+    return {status:'ok',value:this.frame()!};
+  }
+
+  private changeVisibility(patch:Pick<Partial<ViewState>,'hidden'|'hiddenLayers'>):MapResult<MapFrame> {
+    const size=this.size();
+    if (!size || !this.frame()) return this.unavailable();
+    const model={...this.model(),hiddenLayers:patch.hiddenLayers??this.hiddenLayers()};
+    const result=layout(model,size.width,size.height,this.roll(),patch.hidden??this.hidden());
+    if (result.status==='invalid') return result;
+    this.stop();
+    this.update(patch);
     if (this.level().view.selected && !this.selection()) this.choose();
+    return {status:'ok',value:this.frame()!};
+  }
+
+  setLayerVisibility(id:string,visible:boolean):MapResult<MapFrame> {
+    if (typeof visible!=='boolean'||!this.frame()?.layers.some(layer=>layer.id===id))
+      return this.invalidState('Unknown layer or invalid visibility.');
+    const hidden=new Set(this.hiddenLayers());
+    if (visible) hidden.delete(id); else hidden.add(id);
+    const hiddenLayers=Object.freeze([...hidden]);
+    const result=this.changeVisibility({hiddenLayers});
+    if (result.status==='ok') {
+      this.notify({type:'visibility',hiddenLayers});
+      this.layerVisibilityChange.emit(hiddenLayers);
+    }
+    return result;
+  }
+
+  setColorClassVisibility(legendId:string,index:number,visible:boolean):MapResult<MapFrame> {
+    if (legendId!=='regions'||typeof visible!=='boolean'||!this.scale()?.classes.some(row=>row.index===index))
+      return this.invalidState('Unknown legend or class index.');
+    const indices=new Set(this.hidden());
+    if (visible) indices.delete(index); else indices.add(index);
+    const hidden=Object.freeze([...indices].sort((a,b)=>a-b));
+    const result=this.changeVisibility({hidden});
+    if (result.status==='ok') {
+      const change=Object.freeze({legendId:'regions' as const,classIndex:index,visible,hiddenClassIndices:hidden});
+      this.notify({type:'colorClass',change});
+      this.colorClassVisibilityChange.emit(change);
+    }
+    return result;
+  }
+
+  protected toggleClass(index: number) {
+    this.setColorClassVisibility('regions',index,this.hidden().includes(index));
   }
 
   private readonly accessibility = inject(Accessibility);
@@ -825,7 +975,22 @@ export class NativeMap {
   }
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.stop());
+    let loaded=false;
+    let lastModel:NativeMapData|undefined;
+    effect(()=>{
+      const frame=this.frame(), model=this.model();
+      if (!frame) return;
+      untracked(()=>{
+        if (!loaded) { loaded=true; this.notify({type:'load'}); }
+        else if (model!==lastModel) this.notify({type:'data',sourceChanged:lastModel?.map!==model.map});
+        lastModel=model;
+        this.notify({type:'render'});
+      });
+    });
+    inject(DestroyRef).onDestroy(() => {
+      this.stop();
+      this.notify({type:'destroy'});
+    });
     effect(cleanup=>{
       const session=this.tileSession();
       if(session)cleanup(()=>session.dispose());
@@ -868,6 +1033,60 @@ export class NativeMap {
   exportTilesCsv() { return exportTilesCsv(this.model()); }
   exportRoutesCsv() { return exportRoutesCsv(this.model()); }
 
+  private readonly plot = viewChild.required<ElementRef>('plot');
+  private readonly engine = inject(HostEngine);
+
+  /** Capture the plot only, through the app's native PNG module. */
+  async exportPng(capture:NativePngCapture):Promise<string> {
+    const frame=this.frame();
+    if (!frame) throw Error('Map layout is not available.');
+    const remote=this.source().raster?.remote;
+    if (remote && !remote.allowExport) throw Error('The raster provider forbids export.');
+    const result=await capturePng(capture,this.engine.tagOf?.(this.plot().nativeElement)??null);
+    if (frame!==this.frame() || (remote && !remote.allowExport)) throw Error('Map changed during capture.');
+    return result;
+  }
+
+  exportAnnotationsJson() {
+    return annotationsJson({...this.model(),captions:this.captions()??this.source().captions});
+  }
+
+  exportColorLegendSvg():string {
+    const frame=this.frame();
+    if (!frame || this.source().showLegend===false) return '';
+    const groups=[];
+    const scale=this.scale();
+    if (scale) {
+      const rows=scale.classes.map(c=>({text:c.name??((c.from??'…')+' – '+(c.to??'…')),
+        color:c.color,hidden:this.hidden().includes(c.index)}));
+      groups.push({name:this.source().title,rows:[
+        ...rows,...scale.ticks.map(t=>({text:this.format(t.value),color:t.color})),
+        ...(this.hasMissing()?[{text:this.en()?'No data':'Sin datos',color:scale.missingColor}]:[]),
+      ]});
+    }
+    for (const layer of [...frame.tileLayers,...frame.areaLayers]) {
+      const axis=this.tileScales().get(layer.id)??this.areaScales().get(layer.id);
+      if (axis) groups.push({name:layer.name,rows:[
+        ...axis.classes.map(c=>({text:c.name??((c.from??'…')+' – '+(c.to??'…')),color:c.color})),
+        ...axis.ticks.map(t=>({text:this.format(t.value),color:t.color})),
+      ]});
+    }
+    for (const layer of frame.pointLayers) {
+      const axis=this.references().get(layer.id);
+      if(axis)groups.push({name:layer.name,rows:axis.colors.map(t=>({text:this.format(t.value),color:t.color}))});
+    }
+    return legendSvg(groups);
+  }
+
+  exportBubbleLegendSvg():string {
+    if (this.source().showLegend===false) return '';
+    return legendSvg(this.frame()?.pointLayers.map(layer=>({
+      name:layer.name,rows:(this.references().get(layer.id)?.sizes??[]).map(t=>({
+        text:this.format(t.value),color:t.color,radius:t.radius,
+      })),
+    }))??[]);
+  }
+
   exportSvg(): string {
     const frame = this.frame();
     const options=this.decorations();
@@ -881,9 +1100,16 @@ export class NativeMap {
     this.stop();
     if (previous && this.selection()?.memberIds) this.choose();
     this.size.set({width, height});
+    if (previous) this.notify({type:'resize',previous,size:{width,height}});
   }
 
   private update(patch: Partial<ViewState>) {
+    const requestedCamera=patch.camera;
+    const applied=!this.externalCamera();
+    if (!applied && requestedCamera) {
+      const {camera,...local}=patch;
+      patch=local;
+    }
     // Core can reuse a grid cell ID for different members after a camera change.
     const regroup = (patch.camera !== undefined || patch.roll !== undefined) &&
       !Object.hasOwn(patch, 'selected') && this.level().view.selected?.kind==='point' && this.selection()?.memberIds !== undefined;
@@ -893,7 +1119,10 @@ export class NativeMap {
       return [...stack.slice(0, -1), {...current, view: {...current.view, ...patch}}];
     });
     if (regroup) this.selected.emit(undefined);
-    if (patch.camera) this.cameraChange.emit({...patch.camera});
+    if (requestedCamera) {
+      this.notify({type:'camera',viewId:'main',camera:requestedCamera,applied});
+      this.cameraChange.emit({...requestedCamera});
+    }
   }
 
   getData() { return this.source().map; }
@@ -941,7 +1170,9 @@ export class NativeMap {
         (target && 'layerId' in target ? target.layerId : undefined) &&
         (previous?.kind!=='area' || target?.kind!=='area' || previous.surfaceValue===target.surfaceValue)) return;
     this.hover.set(target);
-    this.hovered.emit(target ? this.preview() : undefined);
+    const item=target ? this.preview() : undefined;
+    this.notify({type:'pointer',action:target?'move':'leave',item});
+    this.hovered.emit(item);
   }
 
   select(id?: string) {
@@ -954,8 +1185,13 @@ export class NativeMap {
     if (target && !this.selectable(target.kind,'layerId' in target ? target.layerId : undefined)) return;
     this.stop();
     this.pointHover();
-    this.update({selected: target});
-    this.selected.emit(this.selection());
+    const applied=this.externalSelection()===undefined;
+    const frame=this.frame();
+    const item=target && frame ? describe(frame,target,this.level().path) : undefined;
+    if (applied) this.update({selected:item ? target : undefined});
+    this.tooltipHidden.set(false);
+    this.notify({type:'selection',item,applied});
+    this.selected.emit(item);
   }
 
   enter() {
@@ -1020,7 +1256,7 @@ export class NativeMap {
   private moveCamera(from: MapCamera, to: MapCamera, origin?: MapFrame, done?:()=>void) {
     this.stop();
     if (to.zoom === from.zoom && to.panX === from.panX && to.panY === from.panY) return done?.();
-    if (this.accessibility.reduceMotion() || typeof requestAnimationFrame !== 'function') {
+    if (this.externalCamera() || this.accessibility.reduceMotion() || typeof requestAnimationFrame !== 'function') {
       if (done) done();
       else this.update({camera:to});
       return;

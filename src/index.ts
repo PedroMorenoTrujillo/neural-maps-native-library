@@ -13,3 +13,6 @@ export type {MapDecorations} from './decorations.js';
 export {imageBoxes, lineLabels, tileLabels} from './decorations.js';
 export type {NativeSurface} from './surface.js';
 export {surfaceImage} from './surface.js';
+export type {ClassVisibility,NativeMapSnapshot,NativeMapEvent,NativeMapEventDetail} from './state.js';
+export type {AnnotationSources,NativePngCapture} from './exports.js';
+export {annotationsJson} from './exports.js';

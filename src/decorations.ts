@@ -11,6 +11,7 @@ export interface MapDecorations {
   lineLabels?: boolean;
   /** Use short tile IDs as upright captions when they fit. */
   tileLabels?: boolean;
+  showLabels?: boolean;
 }
 
 export function isLocalPng(uri?:string):uri is string {
@@ -146,4 +147,23 @@ export function overviewBox(frame:MapFrame, width:number) {
   const right=Math.min(frame.width,(frame.width-offsetX)/scale);
   const bottom=Math.min(frame.height,(frame.height-offsetY)/scale);
   return {left:left*ratio,top:top*ratio,width:Math.max(0,right-left)*ratio,height:Math.max(0,bottom-top)*ratio};
+}
+
+export function clusterLabels(frame:MapFrame, positions?:ReadonlyMap<string,XY>) {
+  return frame.pointLayers.flatMap(layer => layer.points.flatMap(point=>{
+    if (point.count<=1 || point.clusterLabel===false) return [];
+    const key=JSON.stringify([layer.id,point.id]);
+    const pos=positions?.get(key)??point;
+    const style=point.clusterLabel;
+    const size=style?.fontSize??12;
+    const width=Math.max(36,Math.ceil(size*String(point.count).length*.9)+4);
+    return [{key,layerId:layer.id,id:point.id,count:point.count,width,height:Math.ceil(size*1.5),
+      x:pos.x+(style?.offset?.[0]??0),y:pos.y+(style?.offset?.[1]??0),
+      color:style?.color??'#ffffff',size}];
+  }));
+}
+
+export function clusterSvg(frame:MapFrame) {
+  return clusterLabels(frame).map(row=>
+    `<text x="${row.x}" y="${row.y}" dominant-baseline="central" text-anchor="middle" font-weight="bold" font-size="${row.size}" fill="${/^#[a-f0-9]{6}$/i.test(row.color)?row.color:'#ffffff'}">${row.count}</text>`).join('');
 }
