@@ -1,4 +1,5 @@
-import {clusterPositions, overviewBox, imageBoxes, lineLabels} from './decorations.js';
+import {surfaceImage} from './surface.js';
+import {clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
 import {
   Component, DestroyRef, computed, inject, input, linkedSignal, output, signal,
 } from '@angular/core';
@@ -33,12 +34,21 @@ interface Level {
             [style.height]="scene.height * scene.viewTransform.scale"
             [style.left]="scene.viewTransform.offsetX" [style.top]="scene.viewTransform.offsetY">
             <ng-icon class="drawing" [svg]="baseSvg()"/>
+            @if (surface(); as texture) {
+              <image class="layer" testID="map-surface" [src]="texture.uri" resizeMode="stretch"
+                [style]="{left:0,top:0,width:scene.width*scene.viewTransform.scale,
+                  height:scene.height*scene.viewTransform.scale,opacity:texture.opacity}"/>
+            }
           </view>
           @if (overlay(); as drawing) { <ng-icon class="drawing" [svg]="drawing"/> }
           @for (item of images(); track item.key) {
             <image class="layer" [testID]="'map-image-'+item.id" [src]="item.uri" resizeMode="stretch"
               [style]="{left:item.x-item.width/2,top:item.y-item.height/2,width:item.width,height:item.height,
                 opacity:item.opacity,transform:'rotate('+item.rotation+'deg)'}"/>
+          }
+          @for (label of tiles(); track label.id) {
+            <text class="line-caption" testID="map-tile-label" [numberOfLines]="1" [allowFontScaling]="false"
+              [style]="{left:label.x-label.width/2,top:label.y-8,width:label.width}">{{label.text}}</text>
           }
           @for (label of labels(); track label.id) {
             <text class="line-caption" testID="map-line-label" [numberOfLines]="1" [allowFontScaling]="false"
@@ -71,7 +81,7 @@ interface Level {
         <pressable class="control" accessibilityRole="button" testID="map-in" [disabled]="scene.camera.zoom >= scene.cameraLimits[1]"
           [accessibilityState]="{disabled:scene.camera.zoom >= scene.cameraLimits[1]}"
           [accessibilityLabel]="en() ? 'Zoom in' : 'Ampliar'" (press)="magnify(2)"><text>+</text></pressable>
-        @if (scene.coordinateSpace === 'geographic') {
+        @if (scene.coordinateSpace === 'geographic' && scene.baseFeatures.length) {
           <pressable class="control" accessibilityRole="button" testID="map-rotate"
             (press)="rotate(30)"><text>{{en() ? 'Rotate' : 'Girar'}}</text></pressable>
         }
@@ -133,6 +143,31 @@ interface Level {
           @if (hasMissing()) {
             <view class="tick"><view class="swatch" [style.backgroundColor]="colors.missingColor"/>
               <text>{{en() ? 'No data' : 'Sin datos'}}</text></view>
+          }
+        </view>
+      }
+      @for (layer of scene.tileLayers; track layer.id) {
+        <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
+        @if (tileScales().get(layer.id); as legend) {
+          <view class="row" [testID]="'map-scale-'+layer.id">
+            @for (entry of legend.classes; track entry.index) {
+              <view class="tick"><view class="swatch" [style.backgroundColor]="entry.color"/>
+                <text>{{entry.name ?? ((entry.from ?? '…')+' – '+(entry.to ?? '…'))}}</text>
+              </view>
+            }
+            @for (tick of legend.ticks; track tick.offset) {
+              <view class="tick"><view class="swatch" [style.backgroundColor]="tick.color"/><text>{{format(tick.value)}}</text></view>
+            }
+          </view>
+        }
+        <view class="row">
+          @for (tile of layer.points; track tile.id) {
+            <pressable class="key" accessibilityRole="button" [testID]="'map-tile-'+layer.id+'-'+tile.id"
+              [accessibilityState]="{selected:active('tile',layer.id,tile.id),disabled:!tile.interactive}"
+              [disabled]="!tile.interactive" (press)="choose({kind:'tile',layerId:layer.id,id:tile.id})">
+              <view class="swatch" [style.backgroundColor]="tile.color"/>
+              <text class="label">{{tile.name}} · {{tile.value!=null ? format(tile.value) : en()?'No data':'Sin datos'}}</text>
+            </pressable>
           }
         </view>
       }
@@ -314,7 +349,7 @@ export class NativeMap {
   protected readonly scale = computed(() => legend(this.model()));
   protected readonly credits = computed(() => {
     const data=this.source();
-    return [...new Set([data.map.source.attribution,...(data.areaLayers??[]).map(l=>l.map.source.attribution)])];
+    return [...new Set([data.map.source.attribution,...(data.tileLayers??[]).map(l=>l.source.attribution),...(data.areaLayers??[]).map(l=>l.map.source.attribution)])];
   });
   protected regionText(id:string,name:string,value:number|null,accessible=false) {
     return this.source().formatRegion?.(id,name,value) ??
@@ -369,9 +404,13 @@ export class NativeMap {
     const frame=this.frame(), motion=this.motion();
     return frame && motion ? clusterPositions(motion.origin,frame,motion.t) : undefined;
   });
+  protected readonly surface = computed(() => {
+    const result=this.base();
+    return result?.status==='ok' ? surfaceImage(result.value,this.model()) : undefined;
+  });
   protected readonly overlay = computed(() => {
     const frame = this.frame();
-    return frame ? renderOverlay(frame, this.preview(), this.positions(), this.source().images) : '';
+    return frame ? renderOverlay(frame, this.preview(), this.positions(), this.source().images, this.surface()?.id) : '';
   });
   private readonly available = computed(() => {
     const result = this.base();
@@ -394,6 +433,15 @@ export class NativeMap {
     const frame = this.frame();
     return frame ? imageBoxes(frame,this.source().images) : [];
   });
+  protected readonly tiles = computed(() => {
+    const frame=this.frame();
+    return frame && this.source().tileLabels ? tileLabels(frame) : [];
+  });
+  protected readonly tileScales = computed(() => new Map((this.source().tileLayers??[]).map(layer=>{
+    const values=layer.data.flatMap(d=>d.value==null?[]:[d.value]);
+    const result=describeColorScale(layer.colorScale,values,{tickCount:4});
+    return [layer.id,result.status==='ok'?result.value:undefined] as const;
+  })));
   protected readonly labels = computed(() => {
     const frame = this.frame();
     return frame && this.source().lineLabels ? lineLabels(frame) : [];
@@ -461,7 +509,7 @@ export class NativeMap {
     this.moveCamera(frame.camera, camera, frame);
   }
 
-  protected active(kind: 'point' | 'route' | 'area', layer: string, id: string) {
+  protected active(kind: 'tile' | 'point' | 'route' | 'area', layer: string, id: string) {
     const active = this.selection();
     return active?.kind === kind && active.layerId === layer && active.id === id;
   }
@@ -484,7 +532,7 @@ export class NativeMap {
   });
 
   private updateRoll(radians: number) {
-    if (!Number.isFinite(radians) || this.source().map.coordinateSpace !== 'geographic') return;
+    if (!Number.isFinite(radians) || !this.source().map.features.length || this.source().map.coordinateSpace !== 'geographic') return;
     const roll = (this.angle + radians * 180 / Math.PI) % 360;
     // Large geographic rotations reproject every vertex. Commit only the final angle.
     if (this.source().map.vertexCount > 5000) this.pendingRoll.set(roll);
@@ -612,12 +660,12 @@ export class NativeMap {
       const frame = this.frame();
       if (frame && success) {
         if (this.motion()) {this.stop(); return;}
-        this.choose(targetAt(frame, event));
+        this.choose(targetAt(frame, event,this.surface()));
       }
     }),
     Gesture.Hover().runOnJS(true).onUpdate(event => {
       const frame = this.frame();
-      if (frame && !this.motion()) this.hover.set(targetAt(frame, event));
+      if (frame && !this.motion()) this.hover.set(targetAt(frame, event,this.surface()));
     }).onFinalize(() => this.hover.set(undefined)),
     Gesture.Pan().enabled(this.canPan()).maxPointers(1).minDistance(8).runOnJS(true)
       .onStart(() => { this.stop(); this.pan = this.frame()?.camera; })

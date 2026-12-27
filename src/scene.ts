@@ -1,6 +1,8 @@
+import {surfaceImage,type NativeSurface} from './surface.js';
 import {isPreparedPointImage} from '@neural-maps/core';
 import {isLocalPng, decorationSvg, type MapDecorations} from './decorations.js';
 import {
+  getTilePoint, hitTestTile, pixelToSourceCoordinate, type PreparedTileLayer, type Position,
   hitTestArea, getAreaFeature, type PreparedAreaLayer,
   fitMapBounds, getClusterBounds, getMapRoute, hitTestRoute, type PreparedRouteLayer,
   describeColorScale, getMapFeature, getMapPoint, hitTestMap, hitTestPoint, planMap, pointSymbolPath,
@@ -12,10 +14,13 @@ import {routeSvg} from './routes.js';
 
 export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller';
 export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; layerId: string; id: string}
-  | {kind: 'area'; layerId: string; id: string}
+  | {kind: 'area'; layerId: string; id: string; surfaceValue?:number}
+  | {kind: 'tile'; layerId: string; id: string}
   | {kind: 'route'; layerId: string; id: string};
 
 export interface NativeMapData extends MapDecorations {
+  /** Optional first-layer surface. Other layers and original feature hits stay vector. */
+  surface?: NativeSurface;
   projection?: NativeProjection;
   /** Project this independent extent with the map, e.g. an overlay's source. */
   viewGeometry?: PreparedMap;
@@ -28,6 +33,7 @@ export interface NativeMapData extends MapDecorations {
   overview?: boolean;
   pointLayers?: readonly PreparedPointLayer[];
   routeLayers?: readonly PreparedRouteLayer[];
+  tileLayers?: readonly PreparedTileLayer[];
   areaLayers?: readonly PreparedAreaLayer[];
   /** A single Core axis covering the base and all area layers. */
   sharedScale?: ColorScale;
@@ -61,7 +67,7 @@ export function home(): ViewState {
 
 export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = []) {
   const result = planMap(data.map, {
-    viewGeometry: data.viewGeometry, areaLayers: data.areaLayers,
+    tileLayers: data.tileLayers, viewGeometry: data.viewGeometry, areaLayers: data.areaLayers,
     colorAxes: data.sharedScale ? [{
       id: 'shared', regions: true, layers: data.areaLayers?.map(l => l.id) ?? [], scale: data.sharedScale,
     }] : undefined,
@@ -89,18 +95,28 @@ export function regionAt(frame: MapFrame, point: XY) {
   return hitTestMap(frame, point.x, point.y)?.id;
 }
 
-export function targetAt(frame: MapFrame, point: XY): NativeMapTarget | undefined {
+export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:(pos:Position)=>number|undefined}): NativeMapTarget | undefined {
   const marker = hitTestPoint(frame, point.x, point.y, 0);
   if (marker) return {kind: 'point', id: marker.id, layerId: marker.layerId};
   const route = hitTestRoute(frame, point.x, point.y, 0);
   if (route) return {kind: 'route', layerId: route.layerId, id: route.id};
   const area = hitTestArea(frame, point.x, point.y, undefined, 0);
-  if (area) return {kind: 'area', layerId: area.layerId, id: area.feature.id};
+  if (area) {
+    const pos=surface?.id===area.layerId && pixelToSourceCoordinate(frame,point.x,point.y);
+    const surfaceValue=pos && surface ? surface.sample(pos) : undefined;
+    return {kind:'area',layerId:area.layerId,id:area.feature.id,...(surfaceValue===undefined?{}:{surfaceValue})};
+  }
+  const tile=hitTestTile(frame,point.x,point.y);
+  if (tile) return {kind:'tile',layerId:tile.layerId,id:tile.id};
   const id = regionAt(frame, point);
   return id === undefined ? undefined : {kind: 'region', id};
 }
 
 export function describe(frame: MapFrame, target: NativeMapTarget, path: readonly string[]): NativeMapSelection | undefined {
+  if (target.kind==='tile') {
+    const tile=getTilePoint(frame,target.layerId,target.id);
+    return tile?.interactive ? {...target,name:tile.name,value:tile.value,path} : undefined;
+  }
   if (target.kind === 'area') {
     const feature = getAreaFeature(frame, target.layerId, target.id)?.feature;
     return feature && {...target, name: feature.name, value: feature.value, path};
@@ -147,22 +163,31 @@ function markerPath(point: PlannedPoint, active: boolean, images?: MapDecoration
   return `<path transform="translate(${point.x},${point.y})" d="${d}" fill="${image ? 'none' : point.color}" fill-opacity="${point.opacity}" stroke="${stroke}" stroke-width="${width}" fill-rule="evenodd"/>`;
 }
 
-function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images']) {
+function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string) {
   const parts: string[] = [];
   if (target?.kind === 'region') {
     const region = getMapFeature(frame, target.id);
     const edge = region?.boundaryPath ?? region?.path;
     if (edge) parts.push(`<path d="${edge}" fill="none" stroke="#f59e0b" stroke-width="3"/>`);
   }
+  for (const layer of frame.tileLayers) {
+    for (const base of layer.points) {
+      const tile=getTilePoint(frame,layer.id,base.id);
+      if (!tile) continue;
+      const active=target?.kind==='tile' && target.layerId===layer.id && target.id===tile.id;
+      parts.push(`<path d="${tile.path}" fill="${tile.color}" fill-opacity="${layer.style.opacity}" stroke="${active?'#e27a13':layer.style.stroke}" stroke-width="${active?3:layer.style.strokeWidth}"/>`);
+    }
+  }
   for (const layer of frame.areaLayers) {
     const style = layer.style;
     const dash = style.dash.length ? ` stroke-dasharray="${style.dash.join(' ')}"` : '';
     for (const base of layer.features) {
       // Core's collection is in layout space. Its accessor applies the current camera.
+      if (layer.id===surfaceId && (target?.kind!=='area' || target.layerId!==layer.id || target.id!==base.id)) continue;
       const area = getAreaFeature(frame, layer.id, base.id)?.feature;
       if (!area?.path || area.classHidden) continue;
       const active = target?.kind === 'area' && target.layerId === layer.id && target.id === area.id;
-      parts.push(`<path d="${area.path}" fill="${area.color}" fill-rule="evenodd" fill-opacity="${style.opacity}"/>`);
+      if (layer.id!==surfaceId) parts.push(`<path d="${area.path}" fill="${area.color}" fill-rule="evenodd" fill-opacity="${style.opacity}"/>`);
       const edge = area.boundaryPath ?? area.path;
       if (edge) parts.push(`<path d="${edge}" fill="none" stroke="${active ? '#091d38' : style.stroke}" stroke-width="${active ? 2 : style.strokeWidth}"${dash}/>`);
     }
@@ -187,8 +212,8 @@ function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: Reado
   return parts.join('');
 }
 
-export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images']) {
-  const content = foreground(frame, target, positions, images);
+export function renderOverlay(frame: MapFrame, target?: NativeMapTarget, positions?: ReadonlyMap<string,XY>, images?: MapDecorations['images'], surfaceId?:string) {
+  const content = foreground(frame, target, positions, images, surfaceId);
   return content ? svg(frame, content) : '';
 }
 
@@ -212,7 +237,9 @@ export function renderBase(frame: MapFrame) {
   return svg(frame, polygons(frame, true));
 }
 
-export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: MapDecorations = {}): string {
+export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarget, options: MapDecorations & Pick<NativeMapData,'surface'|'areaLayers'|'sharedScale'> = {}): string {
   const target = typeof selected === 'string' ? {kind: 'region' as const, id: selected} : selected;
-  return svg(frame, polygons(frame) + foreground(frame, target, undefined, options.images) + decorationSvg(frame, options));
+  const raster=surfaceImage(frame,options);
+  const image=raster ? `<image href="${raster.uri}" width="${frame.width}" height="${frame.height}" opacity="${raster.opacity}" preserveAspectRatio="none"/>` : '';
+  return svg(frame, polygons(frame) + image + foreground(frame, target, undefined, options.images, raster?.id) + decorationSvg(frame, options));
 }

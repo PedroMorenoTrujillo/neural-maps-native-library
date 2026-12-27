@@ -1,10 +1,12 @@
-import {isPreparedPointImage, layoutLabels, type MapFrame, type PreparedPointImage, type XY} from '@neural-maps/core';
+import {getTilePoint, isPreparedPointImage, layoutLabels, type MapFrame, type PreparedPointImage, type XY} from '@neural-maps/core';
 
 export interface MapDecorations {
   /** Local PNGs only. Resource identity also distinguishes equal names. */
   images?: ReadonlyMap<PreparedPointImage, string>;
   /** Place one upright native label on each visible line. */
   lineLabels?: boolean;
+  /** Use short tile IDs as upright captions when they fit. */
+  tileLabels?: boolean;
 }
 
 export function isLocalPng(uri?:string):uri is string {
@@ -67,13 +69,23 @@ export function lineLabels(frame: MapFrame) {
   })):[];
 }
 
+export function tileLabels(frame:MapFrame) {
+  return frame.tileLayers.flatMap(layer=>layer.points.flatMap(p=>{
+    const tile=getTilePoint(frame,layer.id,p.id);
+    if (!tile || tile.x<0 || tile.y<0 || tile.x>frame.width || tile.y>frame.height) return [];
+    const width=tile.id.length*7+4;
+    if (width>tile.radius*1.55 || tile.radius<10) return [];
+    return [{id:JSON.stringify([layer.id,tile.id]),x:tile.x,y:tile.y,width,text:tile.id,rotation:0}];
+  }));
+}
+
 export function decorationSvg(frame: MapFrame, options: MapDecorations) {
   const images=imageBoxes(frame,options.images).map(i=>
     `<image href="${i.uri}" x="${i.x-i.width/2}" y="${i.y-i.height/2}" width="${i.width}" height="${i.height}" opacity="${i.opacity}" preserveAspectRatio="none" transform="rotate(${i.rotation} ${i.x} ${i.y})"/>`);
-  const labels=options.lineLabels?lineLabels(frame).map(l=>{
+  const labels=[...(options.lineLabels?lineLabels(frame):[]),...(options.tileLabels?tileLabels(frame):[])].map(l=>{
     const text=l.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
     return `<text x="${l.x}" y="${l.y}" transform="rotate(${l.rotation} ${l.x} ${l.y})" text-anchor="middle" dominant-baseline="central" font-size="11" stroke="white" stroke-width="3" paint-order="stroke" fill="#123249">${text}</text>`;
-  }):[];
+  });
   return images.join('')+labels.join('');
 }
 

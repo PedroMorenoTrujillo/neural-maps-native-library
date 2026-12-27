@@ -103,3 +103,12 @@ Set `viewGeometry` to a prepared extent in the same coordinate space. Keep that 
 Mantén estable el objeto raíz. Actualiza `regionData` con otro array de `MapDatum` para cambiar los valores sin perder el zoom. Cada hijo usa sus propios datos. `animateDrilldown: true` acerca la cámara a la región durante 240 ms antes de entrar y conserva la cámara anterior al volver. Con movimiento reducido el cambio es inmediato. Las áreas se presentan en páginas de 12.
 
 Keep the root model stable and replace `regionData` with a fresh array of `MapDatum` to repaint without losing zoom. Each child owns its own data. With `animateDrilldown: true`, the camera focuses on a region for 240 ms before entering. Back restores the previous view. Reduced motion skips the transition. Area controls display 12 entries per page.
+
+## Superficies y cartogramas · Surfaces and tilemaps
+
+ES — Con una primera capa de `prepareGeoHeatmapLayer`, asigna `surface: {layerId: layer.id, method: 'bilinear'}`. También admite `nearest` y `wrapLongitude`. Para curvas usa las bandas y líneas de `prepareContourLayers` con `prepareField: true` y pasa `surface: {layerId: bands.id, field}`. Al tocar, `value` conserva el dato original y `surfaceValue` recoge la muestra disponible. Los controles accesibles eligen el original. Para cartogramas usa `tileLayers` de Core y `tileLabels: true` para códigos cortos.
+
+EN — Set `surface: {layerId: layer.id, method: 'bilinear'}` for a first area layer prepared with `prepareGeoHeatmapLayer`. Nearest sampling and longitude wrapping are optional. For contours supply bands and lines from `prepareContourLayers` with `prepareField: true`, then set `surface: {layerId: bands.id, field}`. On tap, area selections keep the source `value` alongside an optional sampled `surfaceValue`. Accessible keys select the source. For cartograms supply Core `tileLayers` and enable `tileLabels` for short IDs.
+
+La imagen PNG local usa hasta 224 píxeles por lado. La cámara reutiliza esa textura al ampliar. El SVG vuelve a muestrear la vista actual. Con escala compartida o rejilla incompatible se mantienen los vectores.
+The local PNG uses up to 224 pixels per side. Zoom reuses this texture. SVG export resamples the current viewport. Shared scales or incompatible grids retain vector fills. Device performance and visual sharpness at high zoom still require hardware checks.
