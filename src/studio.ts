@@ -52,14 +52,38 @@ export interface MapCaption {
   distance?:number;
   positions?:Parameters<typeof layoutLabels>[0][number]['positions'];
 }
-export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[]) {
+export interface NativeLabelOptions {
+  enabled?:boolean;
+  fontSize?:number;
+  lineHeight?:number;
+  color?:string;
+  fontWeight?:'normal'|'bold';
+  fontStyle?:'normal'|'italic';
+  align?:'left'|'center'|'right';
+  verticalAlign?:'top'|'middle'|'bottom';
+  rotation?:number;
+  positions?:MapCaption['positions'];
+  offset?:XY;
+  distance?:number;
+  priority?:number;
+}
+export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[],style?:NativeLabelOptions) {
+  if(style?.enabled===false)return [];
+  const fontSize=style?.fontSize && style.fontSize>=6 && style.fontSize<=128 ? style.fontSize : 11;
+  const lineHeight=style?.lineHeight && style.lineHeight>=fontSize && style.lineHeight<=256
+    ? style.lineHeight : Math.max(16,Math.ceil(fontSize*1.25));
   const candidates=rows.flatMap(row=>{
     const t=row.target;
     const point=t.kind==='region'?getMapFeature(frame,t.id)?.anchor:getMapPoint(frame,t.layerId,t.id);
     if(!point || !row.text) return [];
-    const anchor={x:point.x+(row.offset?.x??0),y:point.y+(row.offset?.y??0)};
-    return [{id:row.id,text:row.text,anchor,richText:row.richText,rotation:row.rotation??0,priority:row.priority??1,
-      distance:row.distance,positions:row.positions??['center' as const],fontSize:11,lineHeight:16}];
+    const offset=row.offset??style?.offset;
+    const anchor={x:point.x+(offset?.x??0),y:point.y+(offset?.y??0)};
+    const richText=row.richText??(style?{lines:[{runs:[{text:row.text,fontSize,
+      fontWeight:style.fontWeight,fontStyle:style.fontStyle,
+      color:style.color&&/^#[a-f0-9]{6}$/i.test(style.color)?style.color:'#123249'}]}]}:undefined);
+    return [{id:row.id,text:row.text,anchor,richText,rotation:row.rotation??style?.rotation??0,
+      align:style?.align,verticalAlign:style?.verticalAlign,priority:row.priority??style?.priority??1,
+      distance:row.distance??style?.distance,positions:row.positions??style?.positions??['center' as const],fontSize,lineHeight}];
   });
   const result=layoutLabels(candidates,{width:frame.width,height:frame.height,padding:3,maxLabels:80});
   return result.status==='ok'?result.value.labels.map(label=>{

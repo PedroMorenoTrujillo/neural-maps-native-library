@@ -1,6 +1,6 @@
 import {cameraForView, pixelToSourceCoordinate, type MapCamera, type MapFrame} from '@neural-maps/core';
 import type {NativeMapData, NativeMapSelection, NativeMapTarget, ViewState} from './scene.js';
-import {home, layout, viewport} from './scene.js';
+import {home, layout, viewport, describe} from './scene.js';
 import type {InsetCamera} from './presentation.js';
 
 export interface Level {
@@ -61,9 +61,23 @@ export function retainCamera(before: MapFrame, next: MapFrame) {
 
 // Retain geographic intent when projection or extent changes, not stale pixels.
 export function updateLevels(data: NativeMapData, previous?: Level[], size?: Size): Level[] {
-  const view=home(data), root={data,path:[],view};
-  const old=previous?.[0];
-  if (!old || !data.preserveViewOnUpdate || data.map.coordinateSpace!==old.data.map.coordinateSpace) return [root];
+  if(!previous?.length || !data.preserveViewOnUpdate || data.map.coordinateSpace!==previous[0].data.map.coordinateSpace)
+    return [{data,path:[],view:home(data)}];
+  const next:Level[]=[];
+  let current=data;
+  for(const old of previous) {
+    if(old.path.length) {
+      const child=current.children?.get(old.path.at(-1)!);
+      if(!child || child.map.coordinateSpace!==old.data.map.coordinateSpace)break;
+      current=child;
+    }
+    next.push({data:current,path:old.path,view:refresh(current,old,size)});
+  }
+  return next;
+}
+
+function refresh(data:NativeMapData,old:Level,size?:Size) {
+  const view=home(data);
   const target=old.view.selected;
   if (target?.kind!=='point' || old.data.pointLayers===data.pointLayers) view.selected=target;
   if (data.projection===old.data.projection) {
@@ -90,13 +104,28 @@ export function updateLevels(data: NativeMapData, previous?: Level[], size?: Siz
     }
   }
   if(data.colorLegend===old.data.colorLegend)view.legendPages=old.view.legendPages;
-  if (!size || data.camera) return [root];
+  if (!size) return view;
   const plan=(d:NativeMapData,v:ViewState)=>layout({...d,hiddenLayers:v.hiddenLayers,hiddenColorClasses:{...d.hiddenColorClasses,layers:v.layerMasks},
     globeCenter:v.center??d.globeCenter},size.width,size.height,v.roll,v.hidden);
   const from=viewport(plan(old.data,old.view),old.data.camera??old.view.camera);
   const to=plan(data,view);
-  if (from.status==='ok' && to.status==='ok') view.camera=retainCamera(from.value,to.value)??view.camera;
-  return [root];
+  if (from.status==='ok' && to.status==='ok' && !data.camera)
+    view.camera=retainCamera(from.value,to.value)??view.camera;
+  if(target) {
+    const next=viewport(to,data.camera??view.camera);
+    const before=from.status==='ok' && describe(from.value,target,old.path);
+    const after=next.status==='ok' && describe(next.value,target,old.path);
+    // A grid cell may keep its identifier after its membership changes.
+    view.selected=before && after && sameMembers(before.memberIds,after.memberIds) ? target : undefined;
+  }
+  return view;
+}
+
+function sameMembers(before?:readonly string[],after?:readonly string[]) {
+  if(!before || !after)return before===after;
+  if(before.length!==after.length)return false;
+  const ids=new Set(before);
+  return after.every(id=>ids.has(id));
 }
 
 // Snapshot listeners for each dispatch. Nested changes run after the current

@@ -537,3 +537,118 @@ test('native SVG combines identical boundaries without introducing artificial se
     assert.ok(!renderBase(clipped).includes('d="'+f.path+'" fill="none"'));
   }
 });
+
+import {doubleTapView,constrainPan,zoomFactor,limitClusterZoom} from '../dist/navigation.js';
+import {insetPoint,insetSize} from '../dist/insets.js';
+import {mapInsetAt} from '@neural-maps/core';
+import {tooltipContent,tooltipStyle} from '../dist/tooltip.js';
+
+test('double taps fit only selectable features and zoom through holes',()=>{
+  for(const [w,h] of [[360,240],[280,500],[640,310]]) {
+    const f=ok(layout(data,w,h,0));
+    const at=point(f,4,0);
+    const fit=doubleTapView(f,at);
+    assert.equal(fit.region,w===640?undefined:'east');
+    assert.ok(fit.camera.zoom>1);
+    const enlarged=ok(viewport({status:'ok',value:f},fit.camera));
+    const repeat=doubleTapView(enlarged,point(enlarged,4,0));
+    assert.equal(repeat.region,undefined);
+    assert.ok(repeat.camera.zoom>fit.camera.zoom);
+    for(const a of [point(f,-5,0),{x:1,y:1}]){
+      assert.equal(doubleTapView(f,a).region,undefined);
+      assert.equal(doubleTapView(f,a).camera.zoom,2);
+    }
+    assert.equal(doubleTapView(f,at,{doubleClick:false}),undefined);
+    assert.equal(doubleTapView(f,at,{},false).region,undefined);
+    assert.equal(doubleTapView(f,{x:NaN,y:0}),undefined);
+    const requested=doubleTapView(f,at,{doubleClick:'zoom',zoomFactor:1.75,panBounds:'none'});
+    assert.equal(requested.region,undefined);
+    assert.deepEqual(requested.camera,zoom(f,1.75,at));
+  }
+  assert.equal(zoomFactor({zoomFactor:Infinity}),2);
+});
+
+test('panning bounds use the projected layout, include a gutter and exempt free pan and globes',()=>{
+  const delta={panX:1e6,panY:-1e6,zoom:2};
+  for(const rotation of [0,47]){
+    const f=ok(layout(data,480,250,rotation));
+    const limited=constrainPan(f,delta);
+    assert.ok(limited.panX<480 && limited.panY>-480);
+    assert.deepEqual(constrainPan(f,limited),limited);
+    assert.equal(constrainPan(f,delta,{panBounds:'none'}),delta);
+    const reverse=constrainPan(f,{panX:-1e6,panY:1e6,zoom:2});
+    assert.ok(reverse.panX<limited.panX && reverse.panY>limited.panY);
+  }
+  assert.equal(constrainPan(ok(layout({...data,projection:'orthographic'},360,240,0)),delta),delta);
+  const target={zoom:6,panX:90,panY:-120};
+  assert.deepEqual(limitClusterZoom(frame,target,2),{zoom:2,panX:30,panY:-40});
+  assert.equal(limitClusterZoom(frame,target),target);
+});
+
+test('ellipse and polygon use the Core viewport and local canvas even below 64 pixels',()=>{
+  for(const shape of [{shape:'ellipse'},{fieldUnits:'percent',field:[{x:50,y:0},{x:100,y:100},{x:0,y:100}]}]){
+    const f=ok(layout({...data,insets:[{id:'east-view',featureIds:['east'],...shape,
+      background:'#abc123',borderColor:'#345678',borderWidth:2,padding:2,
+      viewport:{x:10,y:15,width:48,height:36,units:'pixels'}}]},360,240,0));
+    const i=f.insets[0],size=insetSize(i);
+    assert.equal(size.width,48);
+    assert.equal(size.height,36);
+    assert.ok(i.frame.height>=64);
+    assert.deepEqual(insetPoint(i,{x:24,y:18}),{x:i.frame.width/2,y:i.frame.height/2});
+    assert.equal(mapInsetAt(f,11,16),undefined);
+    assert.equal(mapInsetAt(f,34,33)?.id,i.id);
+    const svg=renderMapSvg(f);
+    assert.match(svg,/width="48" height="36" viewBox="0 0 [^"]+"/);
+    assert.match(svg,/clip-path="url\(#native-inset-0\)"/);
+    assert.match(svg,/fill="#abc123"/);
+    assert.match(svg,/stroke="#345678"/);
+    assert.match(svg,shape.shape?/<clipPath [^>]+><path d="M0 [^"]+A/:/<clipPath [^>]+><path d="M[^"]+L/);
+  }
+});
+
+test('tooltip precedence, null content, errors, safe styles and suppression',()=>{
+  const item={kind:'point',id:'pin',layerId:'cities',value:null,name:'A',path:[]};
+  const rule={formatter:()=>'global',kinds:{point:{formatter:()=>'point'}},
+    layers:{cities:{nullFormatter:()=>({title:'No value',lines:['A','B']})}}};
+  const errors=[];
+  const tip=(o,x=item)=>tooltipContent(x,o,()=>'default',e=>errors.push(e.message));
+  assert.equal(tip(rule),'No value\nA\nB');
+  assert.equal(tip(rule,{...item,value:1}),'point');
+  assert.equal(tip({formatter:()=>false}),undefined);
+  assert.equal(tip({formatter:()=>{throw Error('format')}}),'A');
+  assert.deepEqual(errors,['format']);
+  assert.equal(tip(undefined),'default');
+  assert.deepEqual(tooltipStyle({maxWidth:Infinity,color:'url(x)',background:'#123abc'}),{color:'#ffffff',backgroundColor:'#123abc'});
+});
+
+test('caption style changes the measured Core layout and the exported native runs',()=>{
+  const captions=[{id:'a',text:'Hi',target:{kind:'region',id:'east'}}];
+  const labels={fontSize:18,lineHeight:24,fontWeight:'bold',fontStyle:'italic',color:'#003366',rotation:10};
+  const [a]=mapCaptions(frame,captions,labels);
+  assert.ok(a.width>mapCaptions(frame,captions)[0].width);
+  assert.equal(a.rich.height,24);
+  assert.equal(a.rich.runs[0].fontSize,18);
+  assert.match(renderMapSvg(frame,undefined,{captions,labels}),/fill="#003366" font-size="18" font-weight="bold" font-style="italic"/);
+  assert.deepEqual(mapCaptions(frame,captions,{enabled:false}),[]);
+});
+
+import {resolveReference} from '../dist/scene.js';
+test('reference activation routes to the owning view and rejects wrong views or point kinds',()=>{
+  const inner=ok(layout({...data,insets:[{id:'east-view',featureIds:['east'],
+    viewport:{x:1,y:65,width:33,height:33,units:'percent'},padding:4}]},360,240,0));
+  const ref={kind:'region',id:'east'};
+  assert.equal(resolveReference(inner,ref,[]).viewId,'east-view');
+  assert.equal(resolveReference(inner,{...ref,viewId:'main'},[]),undefined);
+  assert.equal(resolveReference(inner,{...ref,viewId:'missing'},[]),undefined);
+  assert.equal(resolveReference(inner,null,[]),undefined);
+  const position=getMapFeature(inner,'east').anchor;
+  assert.equal(targetAt(inner,position).viewId,'east-view');
+  const sites=ok(preparePointLayer(['a','b'].map(id=>({id,coordinate:[4,0]})),
+    {id:'sites',cluster:{enabled:true,algorithm:'grid',minPoints:2}}));
+  const f=ok(layout({...data,pointLayers:[sites]},380,240,0));
+  const group=f.pointLayers[0].points[0];
+  const target={layerId:'sites',id:group.id};
+  assert.deepEqual(resolveReference(f,{...target,kind:'cluster'},[]).memberIds,['a','b']);
+  assert.equal(resolveReference(f,{...target,kind:'point'},[]),undefined);
+  assert.equal(resolveReference(f,{...target,kind:'bubble'},[]),undefined);
+});

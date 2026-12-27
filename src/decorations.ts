@@ -2,6 +2,7 @@ import {mapCaptions,type MapCaption,type RegionChart,type Highlight} from './stu
 import {getTilePoint, isPreparedPointImage, layoutLabels, type MapFrame, type PreparedPointImage, type XY} from '@neural-maps/core';
 
 export interface MapDecorations {
+  labels?:import('./studio.js').NativeLabelOptions;
   captions?:readonly MapCaption[];
   charts?:readonly RegionChart[];
   highlights?:readonly Highlight[];
@@ -89,7 +90,7 @@ type TextPlacement={id:string;text:string;x:number;y:number;width:number;rotatio
 export function labelsFor(frame:MapFrame,options:MapDecorations,slot?:'labels'|'markers'):TextPlacement[] {
   const captions=slot?options.captions?.filter(c=>!!c.marker===(slot==='markers')):options.captions;
   const labels=slot!=='markers';
-  return [...mapCaptions(frame,captions),...(labels&&options.lineLabels?lineLabels(frame):[]),
+  return [...mapCaptions(frame,captions,options.labels),...(labels&&options.lineLabels?lineLabels(frame):[]),
     ...(labels&&options.tileLabels?tileLabels(frame):[])];
 }
 

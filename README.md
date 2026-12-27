@@ -141,21 +141,21 @@ Con `editLayer` se arrastran los puntos de esa capa tras una pulsación larga. E
 
 ### Offline XYZ, insets and vector order
 
-Use a Core Mercator raster layer and a synchronous PNG resolver in `raster`. The native image layer receives PNG data URIs. Remote sources use the adapter below. Cache by tile key. `worldTile` samples an unpadded square global Mercator frame at 64 pixels per tile, suitable for previews. The grid displays XYZ coordinates. Rotation is disabled for this projection-bound background. Rectangular `insets` accept an independent `insetZoom` input with id and zoom. Use `layerOrder` for source, area, route and point layers. Native drawing and hit testing use the Core stack. Order text via the Core labels or markers slot (set marker on a caption) and images via the ID of their point layer. Set six-digit hex colors in `paint` and choose dots or hatch for a visual texture.
+Use a Core Mercator raster layer and a synchronous PNG resolver in `raster`. The native image layer receives PNG data URIs. Remote sources use the adapter below. Cache by tile key. `worldTile` samples an unpadded square global Mercator frame at 64 pixels per tile, suitable for previews. The grid displays XYZ coordinates. Rotation is disabled for this projection-bound background. Rectangular, elliptical and polygonal `insets` accept an independent `insetZoom` input with id and zoom. Use `layerOrder` for source, area, route and point layers. Native drawing and hit testing use the Core stack. Order text via the Core labels or markers slot (set marker on a caption) and images via the ID of their point layer. Set six-digit hex colors in `paint` and choose dots or hatch for a visual texture.
 
 ### XYZ local, recuadros y orden vectorial
 
-Usa una capa ráster Mercator de Core con una función síncrona en `raster` que devuelva imágenes PNG en URI de datos. Las fuentes remotas usan el adaptador descrito abajo. Guarda cada tesela por clave. `worldTile` muestrea una vista mundial Mercator cuadrada sin márgenes a 64 píxeles por tesela para previsualización. La rejilla indica las coordenadas XYZ. El fondo mantiene fija la orientación. Los recuadros rectangulares de `insets` admiten una entrada independiente `insetZoom` con id y zoom. `layerOrder` controla la fuente, áreas, rutas y puntos mediante el orden de Core, también al pulsar. Ordena el texto mediante labels o markers (activa marker en el rótulo) y las imágenes mediante el ID de la capa de puntos. `paint` admite colores hexadecimales de seis cifras y texturas de puntos o trazos.
+Usa una capa ráster Mercator de Core con una función síncrona en `raster` que devuelva imágenes PNG en URI de datos. Las fuentes remotas usan el adaptador descrito abajo. Guarda cada tesela por clave. `worldTile` muestrea una vista mundial Mercator cuadrada sin márgenes a 64 píxeles por tesela para previsualización. La rejilla indica las coordenadas XYZ. El fondo mantiene fija la orientación. Los recuadros rectangulares, elípticos y poligonales de `insets` admiten una entrada independiente `insetZoom` con id y zoom. `layerOrder` controla la fuente, áreas, rutas y puntos mediante el orden de Core, también al pulsar. Ordena el texto mediante labels o markers (activa marker en el rótulo) y las imágenes mediante el ID de la capa de puntos. `paint` admite colores hexadecimales de seis cifras y texturas de puntos o trazos.
 
 ### Inset interaction and nested sectors
 
-Pinch inside a rectangular inset to zoom about the local focus. One-finger panning is enabled above 1×. Tapping picks in the original map coordinate system. Cancelled gestures restore their initial camera. Bind `insetCameraChange` back to `insetZoom` to synchronize an external controller with id, zoom, panX and panY. The main camera is independent.
+Pinch inside a rectangular, elliptical or polygonal inset to zoom about the local focus. One-finger panning is enabled above 1×. Tapping picks in the original map coordinate system. Cancelled gestures restore their initial camera. Bind `insetCameraChange` back to `insetZoom` to synchronize an external controller with id, zoom, panX and panY. The main camera is independent.
 
 A chart part can supply children with id, value and six-digit hex color. Positive children whose values sum to the parent subdivide its angular span in the outer ring. Invalid subtotals fall back to a single parent sector. Sector events identify the actual part. Supply area edits through `areaLayers` to retain the camera during geometry changes.
 
 ### Gestos del recuadro y sectores anidados
 
-Pellizca dentro del recuadro rectangular para ampliar alrededor del foco local. A partir de un zoom superior a 1× puedes desplazarlo con un dedo. El toque selecciona en el sistema de coordenadas original. Cancelar recupera la cámara inicial. Vincula `insetCameraChange` a `insetZoom` para sincronizar id, zoom, panX y panY con los controles externos. La cámara principal es independiente.
+Pellizca dentro del recuadro rectangular, elíptico o poligonal para ampliar alrededor del foco local. A partir de un zoom superior a 1× puedes desplazarlo con un dedo. El toque selecciona en el sistema de coordenadas original. Cancelar recupera la cámara inicial. Vincula `insetCameraChange` a `insetZoom` para sincronizar id, zoom, panX y panY con los controles externos. La cámara principal es independiente.
 
 Cada sector admite hijos con id, valor y color hexadecimal de seis cifras. Si sus valores positivos suman el total del padre, se distribuyen en su arco exterior. Con subtotales inválidos solo se muestra el padre. El evento identifica el sector tocado. Usa `areaLayers` para conservar la cámara al editar geometrías.
 
@@ -208,7 +208,7 @@ After layout, use `getFrame()`, `getData()`, `setCamera(camera)`, `setView(cente
   (cameraChange)="camera.set($event)" (selected)="target.set($event ?? null)" />
 ```
 
-**ES**. En la raíz, `[camera]` y `[selectedTarget]` delegan los cambios al consumidor. La propuesta solo aparece en el mapa cuando actualizas la entrada. Usa `undefined` para gestión local y `null` para selección controlada vacía. En los datos de cada nivel también puedes definir `camera`, `selectedId` o `selectedArea: {layerId, featureId}`. El resultado de un setter de cámara describe la propuesta. Consulta `getFrame()` para leer la vista aplicada. Para reemplazar datos activa `preserveViewOnUpdate`. Conserva la vista raíz si Core puede reproyectar el centro en el mismo espacio y ajustar el zoom. Para conservar una ruta de detalle, actualiza valores por `[regionData]` en lugar de reemplazar el modelo.
+**ES**. En la raíz, `[camera]` y `[selectedTarget]` delegan los cambios al consumidor. La propuesta solo aparece en el mapa cuando actualizas la entrada. Usa `undefined` para gestión local y `null` para selección controlada vacía. En los datos de cada nivel también puedes definir `camera`, `selectedId` o `selectedArea: {layerId, featureId}`. El resultado de un setter de cámara describe la propuesta. Consulta `getFrame()` para leer la vista aplicada. Para reemplazar datos activa `preserveViewOnUpdate`. Conserva la vista raíz si Core puede reproyectar el centro en el mismo espacio y ajustar el zoom. Puedes actualizar solo los valores con `[regionData]`.
 
 **EN**. The parent owns root camera and selection when the inputs are set. Commit proposals by updating the inputs. Pass `undefined` for local control or `null` to control an empty selection. Level data can also specify `camera`, `selectedId` or `selectedArea: {layerId, featureId}`. Camera setters return proposals. Read the actual view with `getFrame()`. Opt in to `preserveViewOnUpdate` to retain the root center and constrained zoom across compatible data changes. The view resets when the transformed center is unavailable. Use `[regionData]` for value changes that should preserve a drill path.
 
@@ -282,3 +282,44 @@ try {
 **ES**. Registra únicamente funciones de confianza. Devuelven fragmentos SVG pasivos y autocontenidos con identificadores que empiezan por el espacio de nombres recibido seguido de un guion. Escapa los textos externos. Las fases de vista `geometry`, `screen` y `foreground` usan píxeles locales de la vista. Para un recuadro, consulta `frame.insets` por su identificador. `overlay` se coloca al final del documento. Para intercalar geometría usa `target` de Core y `placement` (`before` o `after`). `replaceAreaLayer` solo sustituye un área si se produjo contenido. La función de baja es idempotente. Una extensión fallida, recursiva o que cambia el mapa cancela el SVG. Los fragmentos no se montan en la interfaz ni se incluyen en capturas PNG.
 
 **EN**. Register trusted callbacks only. Supply self-contained passive SVG primitives. Prefix IDs with the assigned namespace and a hyphen. Escape external text. View phases `geometry`, `screen` and `foreground` use local pixel coordinates. Read the inset frame from `frame.insets` by ID. The default `overlay` follows all views. Use a Core `target` with `placement` (`before` or `after`) for geometry slots. `replaceAreaLayer` replaces its area only for nonempty output. Removal is idempotent. Missing targets are skipped. Failed callbacks, recursive export or changes during export abort the document. These fragments are SVG-only and do not enter the native tree or PNG. Limits are 128 registrations, 256 characters per registration ID, 64 levels of nesting and 32 million characters across fragments. Scripts, linked resources, stylesheets and arbitrary HTML are unsupported.
+
+## Navegación táctil y destinos · Touch navigation and targets
+
+```ts
+const data: NativeMapData = {
+  ...model,
+  preserveViewOnUpdate: true,
+  navigation: {
+    doubleClick: 'feature', panBounds: 'map', zoomFactor: 1.75,
+    maxClusterZoomFactor: 3, transitionDuration: 180,
+    labels: {zoomIn: 'Acercar', zoomOut: 'Alejar', reset: 'Restablecer'},
+  },
+  labels: {enabled: true, fontSize: 13, lineHeight: 18, fontWeight: 'bold', color: '#143858'},
+  tooltip: {
+    maxWidth: 280,
+    kinds: {region: {formatter: item => ({title: item.name, lines: [String(item.value ?? '—')]})}},
+  },
+};
+// Once measured / después de medir
+map.focusRegion('east', 'main', true);
+map.zoomBy(1.5, 'main');
+map.activateItem({kind: 'point', layerId: 'stops', id: 'terminal'});
+map.setInsetView('islands', [-15.4, 28], 2);
+map.resetView('islands');
+```
+
+**ES**. El doble toque usa `navigation.doubleClick`. Con `'feature'` encuadra una región seleccionable si gana zoom y en otro caso amplía alrededor del toque. `'zoom'` siempre amplía y `false` libera el toque simple de la espera de 250 ms. El modo de página y la edición desactivan el doble toque. Los botones accesibles y las listas siguen disponibles. El factor predeterminado es 2, entre 1,01 y 8. El desplazamiento plano respeta la geometría proyectada con margen salvo en ráster o con `panBounds: 'none'`. El globo gira por defecto y admite `drag: 'pan'`. Una transición de 0 ms o movimiento reducido aplica la cámara inmediatamente.
+
+`zoomBy`, `focusRegion` y `resetView` reciben un identificador de vista y un indicador de animación opcionales. La cámara principal puede animarse. Los recuadros cambian inmediatamente. El atributo Angular `[focus]` sigue aceptando un centro y zoom. `setView` resuelve el recuadro propietario de la coordenada. `setInsetCamera` y `setInsetView` devuelven un resultado de Core y emiten `insetCameraChange` al aceptar la cámara. `resetView()` conserva la selección y restablece también los recuadros en mapas locales. `reset()` borra además la selección local. Las entradas controladas conservan la última propuesta aceptada.
+
+`activateItem` busca primero en la vista principal y después en los recuadros salvo si especificas `viewId`. Acepta `region`, `area`, `tile`, `route`, `point`, `bubble` y `cluster`. Burbujas y grupos emiten el tipo nativo `point`. Usa `activateTile` o `selectArea` para dirigirte a una capa. Un destino ausente o desactivado devuelve un diagnóstico. `preserveViewOnUpdate` conserva la rama disponible por ID, cámara y selección válidas. Exige los mismos miembros para un grupo y las mismas referencias de mapa, proyección y recuadros para conservar las cámaras locales de recuadros.
+
+La opción `labels` configura los rótulos de región y punto con posición, alineación, giro, tipografía y color hexadecimal. El trazado y la exportación comparten la medición de Core. `tooltip` resuelve primero la capa, luego el tipo y por último el mapa. Admite `nullFormatter`, título y líneas de texto, `touch: false`, `enabled: false`, ancho máximo y colores. Devolver `false` o `null` lo oculta. La lectura de una entrada accesible sigue disponible al desactivar el tooltip táctil.
+
+**EN**. The default `doubleClick: 'feature'` fits a selectable region when that increases zoom. Otherwise it zooms around the tap. Use `'zoom'` for anchored zoom only or `false` for immediate single taps without the 250 ms wait. Page and edit modes disable double taps. Accessible buttons and lists remain available. Zoom defaults to 2, with a supported factor of 1.01 to 8. Flat panning stays within a gutter around projected geometry except on rasters or with `panBounds: 'none'`. Orthographic dragging rotates by default. Choose `drag: 'pan'` to pan instead. Set `transitionDuration` to 0 for immediate changes. Reduced motion also bypasses animation.
+
+`zoomBy`, `focusRegion` and `resetView` accept an optional view ID and animation flag. Main view animation is opt-in. Insets update immediately. Angular `[focus]` still accepts center and zoom. `setView` resolves the inset owning the coordinate. `setInsetView` and `setInsetCamera` return Core results and emit accepted cameras via `insetCameraChange`. Local `resetView()` preserves selection and also resets inset cameras. `reset()` clears local selection. Controlled inputs retain the last accepted proposal.
+
+`activateItem` checks the main view then insets unless given a `viewId`. Use the original kind and layer ID for areas, tiles, routes, points, bubbles and clusters. Bubbles and clusters emit native point selections. Regions require only their ID. `activateTile` and `selectArea` address a specific layer. Missing or disabled references return diagnostics. `preserveViewOnUpdate` retains surviving drill levels by ID and revalidates cameras and selections. Cluster membership must match. Local inset cameras require unchanged map, projection and inset references.
+
+`labels` styles point and region captions with placement, alignment, rotation, typography and hex colors. Core measures the same runs for drawing and SVG export. Tooltip formatters resolve by layer, kind and map, in that order. Use `nullFormatter` for missing values, return a title and text lines for structured output or return `false` or `null` to hide it. Options include `maxWidth`, colors, `enabled` and `touch`. Disabling touch tooltips leaves accessible list selection available.

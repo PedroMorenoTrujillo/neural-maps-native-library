@@ -70,3 +70,39 @@ test('native PNG adapter requires a committed tag and raw base64 PNG',async()=>{
   const bytes='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   assert.equal(await capturePng(async tag=>{assert.equal(tag,9);return bytes+'\n'},9),'data:image/png;base64,'+bytes);
 });
+
+import {preparePointLayer} from '@neural-maps/core';
+test('preserved refresh tracks real point IDs, discards missing IDs and recycled cells',()=>{
+  const size={width:400,height:280};
+  const layer=(ids,cluster=false)=>preparePointLayer(ids.map(id=>({id,coordinate:[0,0]})),
+    {id:'pins',...(cluster?{cluster:{enabled:true,algorithm:'grid',minPoints:2}}:{})}).value;
+  const model=(ids,cluster=false)=>({...data,preserveViewOnUpdate:true,pointLayers:[layer(ids,cluster)]});
+  const old=updateLevels(model(['pin']));
+  const target={kind:'point',layerId:'pins',id:'pin'};
+  old[0].view.selected=target;
+  const fresh=updateLevels(model(['pin']),old,size);
+  assert.deepEqual(fresh[0].view.selected,target);
+  assert.equal(updateLevels(model(['other']),fresh,size)[0].view.selected,undefined);
+  const clustered=model(['a','b'],true), prior=updateLevels(clustered);
+  const cell=layout(clustered,size.width,size.height,0).value.pointLayers[0].points[0];
+  assert.equal(cell.memberIds.length,2);
+  prior[0].view.selected={...target,id:cell.id};
+  assert.equal(updateLevels(model(['a','b'],true),prior,size)[0].view.selected.id,cell.id);
+  assert.equal(updateLevels(model(['c','d'],true),prior,size)[0].view.selected,undefined);
+});
+
+test('data refresh retains existing drill levels and returns to the last surviving parent',()=>{
+  const size={width:420,height:280},child={...data,title:'child'};
+  const root={...data,children:new Map([['0',child]]),preserveViewOnUpdate:true};
+  const old=[...updateLevels(root),{...updateLevels(child)[0],path:['0']}];
+  old[1].view.camera={panX:0,panY:0,zoom:3};
+  old[1].view.selected={kind:'region',id:'0'};
+  const changed={...child,title:'fresh'};
+  const next=updateLevels({...root,children:new Map([['0',changed]])},old,size);
+  assert.equal(next.length,2);
+  assert.equal(next[1].data,changed);
+  assert.equal(next[1].view.selected.id,'0');
+  assert.equal(next[1].view.camera.zoom,3);
+  assert.equal(updateLevels({...root,children:new Map()},next,size).length,1);
+  assert.equal(updateLevels({...root,preserveViewOnUpdate:false},next,size).length,1);
+});

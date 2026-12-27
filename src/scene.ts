@@ -1,3 +1,4 @@
+import {clipInset,insetSize,insetPoint} from './insets.js';
 import type {ExportFragments,ViewFragments} from './export-layers.js';
 import {paint,textureImage,rasterSvg,type LocalRaster,type MapPaint} from './presentation.js';
 import type {MapPlanOptions,MapLayerOrderEntry,MapInsetOptions,MapDrawTarget} from '@neural-maps/core';
@@ -13,15 +14,17 @@ import {
   describeColorScale, getMapFeature, getMapPoint, hitTestMap, hitTestPoint, planMap, pointSymbolPath,
   type PreparedPointLayer, type PlannedPoint, visibleMapFeatures, withMapCamera, zoomCamera,
   type ColorScale, type MapCamera, type MapDatum, type MapFrame,
-  type MapResult, type PreparedMap, type XY,
+  type MapResult, type PreparedMap, type XY, getMapView, mapInsetAt,
 } from '@neural-maps/core';
 import {routeSvg} from './routes.js';
 
 export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller' | 'lambertConformalConic' | 'orthographic';
-export type NativeMapTarget = {kind: 'region'; id: string} | {kind: 'point'; layerId: string; id: string}
+export type NativeMapTarget = {viewId?:string} & ({kind: 'region'; id: string} | {kind: 'point'; layerId: string; id: string}
   | {kind: 'area'; layerId: string; id: string; surfaceValue?:number}
   | {kind: 'tile'; layerId: string; id: string}
-  | {kind: 'route'; layerId: string; id: string};
+  | {kind: 'route'; layerId: string; id: string});
+
+export type NativeItemReference=NativeMapTarget | {kind:'bubble'|'cluster';id:string;layerId:string;viewId?:string};
 
 /** False at the map level cannot be re-enabled by a layer. */
 export interface MapInteractionRule {
@@ -52,6 +55,8 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   selectedId?: string | null;
   selectedArea?: {layerId:string;featureId:string} | null;
   preserveViewOnUpdate?: boolean;
+  tooltip?:import('./tooltip.js').NativeTooltipOptions;
+  navigation?: import('./navigation.js').NativeNavigation;
   clusterZoom?: boolean;
   interaction?: MapInteractionOptions;
   /** Default auto gives one-finger scrolling to the page at 1×. */
@@ -169,8 +174,14 @@ export function allows(options: MapInteractionOptions | undefined, target: Pick<
 }
 
 export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:(pos:Position)=>number|undefined},
-    options?:Pick<NativeMapData,'sectors'|'trackRegions'|'layerOrder'|'captions'|'interaction'>,
+    options?:Pick<NativeMapData,'sectors'|'trackRegions'|'layerOrder'|'captions'|'interaction'|'labels'>,
     capability:'hover'|'selection'='selection'): NativeMapTarget | undefined {
+  const inset=mapInsetAt(frame,point.x,point.y);
+  if(inset) {
+    const target=targetAt(inset.frame,insetPoint(inset,{x:point.x-inset.bounds.left,y:point.y-inset.bounds.top}),
+      undefined,{interaction:options?.interaction,trackRegions:options?.trackRegions},capability);
+    return target && {...target,viewId:inset.id};
+  }
   const interaction = options?.interaction;
   const regions = options?.trackRegions !== false && allows(interaction, {kind:'region'}, capability);
   if (interaction?.tracking === false || interaction?.[capability] === false) return;
@@ -232,6 +243,11 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
 }
 
 export function describe(frame: MapFrame, target: NativeMapTarget, path: readonly string[]): NativeMapSelection | undefined {
+  if(target.viewId && target.viewId!=='main'){
+    const view=getMapView(frame,target.viewId);
+    if(!view||target.kind==='tile')return;
+    frame=view;
+  }
   if (target.kind==='tile') {
     const tile=getTilePoint(frame,target.layerId,target.id);
     return tile?.interactive ? {...target,name:tile.name,value:tile.value,path} : undefined;
@@ -248,9 +264,36 @@ export function describe(frame: MapFrame, target: NativeMapTarget, path: readonl
     const p = getMapPoint(frame, target.layerId, target.id);
     return p && {...target, name: p.name, value: p.value, colorValue: p.colorValue, memberIds: p.count > 1 ? p.memberIds : undefined, path};
   }
-  const r = getMapFeature(frame, target.id);
+  const r = getMapFeature(frame, target.id,target.viewId==='main'?'main':undefined);
   if (!r || r.classHidden || !r.bounds) return undefined;
   return {...target, name: r.name, value: r.value, path};
+}
+
+export function resolveReference(frame:MapFrame,reference:NativeItemReference,path:readonly string[]) {
+  if(!reference || typeof reference.id!=='string')return;
+  const {id,kind}=reference;
+  const views=reference.viewId===undefined?['main',...frame.insets.map(i=>i.id)]:[reference.viewId];
+  for(const viewId of views) {
+    const view=getMapView(frame,viewId);
+    if(!view)continue;
+    if(kind==='region') {
+      const item=describe(frame,{kind,id,viewId},path);
+      if(item)return item;
+      continue;
+    }
+    const layerId=reference.layerId;
+    if(kind==='point'||kind==='cluster'||kind==='bubble') {
+      const point=getMapPoint(view,layerId,id);
+      const type=point && point.count>1?'cluster':view.pointLayers.find(l=>l.id===layerId)?.type;
+      if(point && point.radius>0 && type===kind)return describe(frame,{kind:'point',id,layerId,viewId},path);
+    } else if(kind==='route'){
+      const route=getMapRoute(view,layerId,id);
+      if(route && (route.lines.length||route.curves.length))return describe(frame,{kind,id,layerId,viewId},path);
+    } else if(kind==='area'){
+      if(getAreaFeature(view,layerId,id)?.feature.bounds)return describe(frame,{kind,id,layerId,viewId},path);
+    } else if(kind==='tile'&&viewId==='main')return describe(frame,{kind,id,layerId,viewId},path);
+  }
+  return;
 }
 
 export function clusterCamera(frame: MapFrame, layerId: string, id: string) {
@@ -462,14 +505,20 @@ export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarge
   const stack=!!options.layerOrder || main?.targeted;
   const content=stack?ordered(frame,target,options,true,textureMarkup,raster?.id,image,main):polygons(frame,false,options)+textureMarkup+image+
     foreground(frame,options.highlights?undefined:target,undefined,options.images,raster?.id,undefined,options.surface?.showSourceBorders);
-  const insets=frame.insets.map(i=>{
+  const insets=frame.insets.map((i,index)=>{
     const view=extensions?.byView.get(i.id);
     const body=view?.targeted?ordered(i.frame,target,{},true,'',undefined,'',view):polygons(i.frame)+foreground(i.frame,target);
-    return `<svg x="${i.bounds.left}" y="${i.bounds.top}" width="${i.frame.width}" height="${i.frame.height}" overflow="hidden"><path d="M0 0H${i.frame.width}V${i.frame.height}H0Z" fill="#e6f4f7"/>`+
-      body+(view?.geometry.join('')??'')+(view?.screen.join('')??'')+(view?.foreground.join('')??'')+'</svg>';
+    const size=insetSize(i);
+    const layers=body+(view?.geometry.join('')??'')+(view?.screen.join('')??'')+(view?.foreground.join('')??'');
+    return '<svg x="'+i.bounds.left+'" y="'+i.bounds.top+'" width="'+size.width+'" height="'+size.height+
+      '" viewBox="0 0 '+i.frame.width+' '+i.frame.height+'" overflow="hidden">'+clipInset(i,layers,index)+'</svg>';
   }).join('');
   return svg(frame,metadata+background+backdrop+globeSvg(frame,options.sectors,options.activeSector)+content+
     (main?.geometry.join('')??'')+highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts)+
     (stack?'':decorationSvg(frame,options))+(main?.screen.join('')??'')+(options.showLabels===false?'':clusterSvg(frame))+
     (main?.foreground.join('')??'')+insets+(extensions?.overlay.join('')??''));
+}
+
+export function insetSvg(i:MapFrame['insets'][number],target?:NativeMapTarget) {
+  return svg(i.frame,clipInset(i,polygons(i.frame)+foreground(i.frame,target),0));
 }

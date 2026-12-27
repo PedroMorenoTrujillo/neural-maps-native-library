@@ -110,7 +110,7 @@ test('inset extensions are clipped inside that viewport only',()=>{
   const r=new ExportRegistry(),f=planned({...data,insets:[{id:'east',featureIds:['50'],
     viewport:{x:1,y:65,width:33,height:33,units:'percent'},padding:4}]});
   r.register('inset',()=>text('<text>Inset</text>'),{position:'screen',viewId:'east'});
-  assert.match(render(r,f),/overflow="hidden".*<text>Inset<\/text><\/svg><\/svg>$/);
+  assert.match(render(r,f),/overflow="hidden".*<g clip-path="url\(#native-inset-0\)">.*<text>Inset<\/text><path [^>]+\/><\/g><\/svg><\/svg>$/);
   assert.doesNotMatch(render(r),/Inset/);
 });
 
