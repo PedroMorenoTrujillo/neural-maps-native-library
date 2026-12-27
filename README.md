@@ -4,7 +4,7 @@ Angular Native · MIT · development preview
 
 ## Español
 
-Primer componente de coropletas poligonales para Angular Native 0.34.1, Expo 58.1.2 y React Native 0.88.2. Usa la proyección, cámara y selección geométrica de @neural-maps/core 1.0.1. NgIcon dibuja trazados SVG nativos. No hay WebView.
+Mapas de polígonos, puntos y burbujas para Angular Native 0.34.1, Expo 58.1.2 y React Native 0.88.2. Usa la proyección, cámara y selección geométrica de @neural-maps/core 1.0.1. NgIcon dibuja trazados SVG nativos. No hay WebView.
 
 1. Con Node 22.22.3 ejecuta `npm ci`, `npm test` y `npm pack`. Instala el tarball en una aplicación Angular Native con las dependencias pares indicadas en package.json.
 2. En la aplicación configura Metro con withAngularNative y envuelve el contenido en GestureRoot. Importa NativeMap en el componente anfitrión.
@@ -18,7 +18,7 @@ exportSvg() devuelve el SVG de las geometrías visibles, sin controles ni leyend
 
 ## English
 
-This first polygon choropleth targets Angular Native 0.34.1, Expo 58.1.2 and React Native 0.88.2. Core 1.0.1 supplies projection, camera and hit testing. NgIcon renders native SVG paths without a WebView.
+Polygon, marker and bubble maps target Angular Native 0.34.1, Expo 58.1.2 and React Native 0.88.2. Core 1.0.1 supplies projection, camera and hit testing. NgIcon renders native SVG paths without a WebView.
 
 Run `npm ci`, `npm test` and `npm pack` on Node 22.22.3. Install the tarball and its peer dependencies in an Angular Native app. Configure withAngularNative in Metro, wrap the screen in GestureRoot and import NativeMap. Use Core's prepareMap with licensed polygon data and source metadata. Check the result before passing its value to the component.
 
@@ -28,8 +28,31 @@ Supply a stable NativeMapData object with title, map and data. Each datum pairs 
 
 exportSvg() returns visible geometry without controls or legend, or an empty string before layout. Preserve attribution when sharing.
 
+## Capas 2D · 2D layers
+
+En NativeMapData, projection admite equalEarth, mercator, miller y equirectangular (predeterminada). Para añadir puntos, prepara cada capa con preparePointLayer o prepareRegionBubbleLayer de Core. Comprueba status y pasa los resultados en pointLayers. Las burbujas regionales se obtienen mediante result.value.layer. Usa clases de color en scale.classes para permitir ocultar y restaurar intervalos. La leyenda y el filtrado usan el compilador de Core. El listado de regiones se pagina de ocho en ocho.
+
+NativeMapData.projection accepts equalEarth, mercator, miller and equirectangular (default). Use Core's preparePointLayer or prepareRegionBubbleLayer and check status before supplying pointLayers. For regional bubbles use result.value.layer. Configure scale.classes to toggle ranges in the legend. Core drives both legend computation and class visibility. Region buttons are paged in groups of eight.
+
+```ts
+import {preparePointLayer, type PreparedMap} from '@neural-maps/core';
+import type {NativeMapData} from '@neural-maps/native';
+
+function cities(map: PreparedMap): NativeMapData {
+  const result = preparePointLayer([
+    {id: 'madrid', name: 'Madrid', coordinate: [-3.7, 40.4], symbol: 'diamond'},
+  ], {id: 'cities', radius: 7});
+  if (result.status === 'invalid') throw Error(result.diagnostic.message);
+  return {map, title: 'Madrid', projection: 'equalEarth', data: [], pointLayers: [result.value]};
+}
+```
+
+targetAt(frame, {x,y}) devuelve una región o un punto identificado por layerId e id. La selección da prioridad a la huella exacta del símbolo, sin tolerancia adicional. El puntero previsualiza donde el sistema lo permite. Solo una selección explícita emite selected. La cámara aplica viewTransform de Core a la base, con una capa independiente para símbolos y resaltado. Con más de 5000 vértices el giro muestra el ángulo y reproyecta al terminar el gesto.
+
+targetAt(frame, {x,y}) returns a region or a point keyed by layerId and id. Exact symbol hits take precedence over polygons with zero additional tolerance. Hover previews on supporting platforms. Explicit selection emits selected. Camera changes apply Core's viewTransform to the base while symbols and highlights use a separate overlay. Above 5000 vertices, rotation previews the angle and reprojects on release.
+
 ## Scope · Alcance
 
-Small polygon datasets only. Each region has a legend button. Large datasets, additional layers and device validation are pending. No datasets are bundled.
+Small point layers only. Every visible marker gets a button. Image symbols, dense layers, clustering UI and device validation are pending. Unsupported image layers produce an invalid layout. No datasets are bundled.
 
-Solo polígonos pequeños en número de regiones. Hay un botón de leyenda por región. Quedan pendientes grandes volúmenes, otras capas y validación en dispositivos. El paquete no incorpora cartografía.
+Capas de puntos pequeñas. Cada marcador visible tiene un botón. Quedan pendientes símbolos de imagen, capas densas, interfaz de agrupaciones y validación en dispositivos. Las capas de imágenes devuelven un resultado inválido. El SDK no incorpora cartografía.

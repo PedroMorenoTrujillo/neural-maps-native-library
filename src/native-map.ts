@@ -6,10 +6,10 @@ import {NativeGesture} from '@ng-native/components/gestures';
 import {Accessibility} from '@ng-native/device';
 import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
-import {getMapFeature, type MapCamera, type MapFrame} from '@neural-maps/core';
+import {type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
-  describe, home, layout, regionAt, renderMapSvg, viewport, zoom,
-  type NativeMapData, type NativeMapSelection, type ViewState,
+  describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, targetAt, viewport, zoom,
+  type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
 interface Level {
@@ -25,11 +25,19 @@ interface Level {
     <text class="title" accessibilityRole="header">{{level().data.title}}</text>
     <view class="plot" testID="map-plot" (layout)="measure($event)"
           [gesture]="gestures()" [collapsable]="false">
-      @if (frame()) {
+      @if (frame(); as scene) {
         <view class="drawing" pointerEvents="none" [accessible]="false"
               [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants">
-          <ng-icon class="drawing" [svg]="drawing()"/>
+          <view class="layer" testID="map-base" [style.width]="scene.width * scene.viewTransform.scale"
+            [style.height]="scene.height * scene.viewTransform.scale"
+            [style.left]="scene.viewTransform.offsetX" [style.top]="scene.viewTransform.offsetY">
+            <ng-icon class="drawing" [svg]="baseSvg()"/>
+          </view>
+          @if (overlay(); as drawing) { <ng-icon class="drawing" [svg]="drawing"/> }
         </view>
+        @if (pendingRoll() !== undefined) {
+          <text class="angle" testID="map-angle" pointerEvents="none">{{format(pendingRoll() ?? 0)}}°</text>
+        }
       } @else if (size()) {
         <text accessibilityRole="alert">{{en() ? 'Map unavailable' : 'Mapa no disponible'}}</text>
       }
@@ -47,9 +55,9 @@ interface Level {
         <pressable class="control" accessibilityRole="button" testID="map-reset"
           (press)="reset()"><text>{{en() ? 'Reset' : 'Restablecer'}}</text></pressable>
       </view>
-      @if (selection(); as item) {
-        <text class="tooltip" testID="map-tooltip" accessibilityLiveRegion="polite">{{item.name}} · {{item.value ?? '—'}}</text>
-        @if (level().data.children?.has(item.id)) {
+      @if (preview(); as item) {
+        <text class="tooltip" testID="map-tooltip" accessibilityLiveRegion="polite">{{item.name}} · {{item.value ?? '—'}}{{item.colorValue != null ? ' · '+item.colorValue : ''}}</text>
+        @if (!hover() && item.kind === 'region' && level().data.children?.has(item.id)) {
           <pressable class="control" testID="map-enter" accessibilityRole="button"
             (press)="enter()"><text>{{en() ? 'Explore' : 'Explorar'}} {{item.name}}</text></pressable>
         }
@@ -58,10 +66,51 @@ interface Level {
         <pressable class="control" testID="map-back" accessibilityRole="button"
           (press)="back()"><text>{{en() ? 'Back' : 'Volver'}}</text></pressable>
       }
+      @if (scale(); as colors) {
+        <view class="row" testID="map-legend">
+          @for (entry of colors.classes; track entry.index) {
+            <pressable class="key" accessibilityRole="button" [testID]="'map-class-'+entry.index"
+              [accessibilityState]="{selected: !hidden().includes(entry.index)}"
+              [style.opacity]="hidden().includes(entry.index) ? 0.55 : 1" (press)="toggleClass(entry.index)">
+              <view class="swatch" [style.backgroundColor]="entry.color"/>
+              <text>{{entry.name ?? ((entry.from ?? '…')+' – '+(entry.to ?? '…'))}}</text>
+            </pressable>
+          }
+          @for (tick of colors.ticks; track tick.offset) {
+            <view class="tick"><view class="swatch" [style.backgroundColor]="tick.color"/><text>{{format(tick.value)}}</text></view>
+          }
+          @if (hasMissing()) {
+            <view class="tick"><view class="swatch" [style.backgroundColor]="colors.missingColor"/>
+              <text>{{en() ? 'No data' : 'Sin datos'}}</text></view>
+          }
+        </view>
+      }
+      @for (layer of scene.pointLayers; track layer.id) {
+        <text class="subtitle">{{layer.name}} · {{layer.visibleCount}} / {{layer.totalCount}}</text>
+        <view class="row">
+          @for (point of layer.points; track point.id) {
+            <pressable class="key" accessibilityRole="button" [testID]="'map-point-'+layer.id+'-'+point.id"
+              [accessibilityState]="{selected: pointActive(layer.id,point.id)}"
+              (press)="choose({kind:'point', layerId:layer.id, id:point.id})">
+              <view class="swatch" [style.backgroundColor]="point.color"/>
+              <text>{{point.name}}{{point.value != null ? ' · '+point.value : ''}}{{point.colorValue != null ? ' · '+point.colorValue : ''}}</text>
+            </pressable>
+          }
+        </view>
+      }
+      @if (pageCount() > 1) {
+        <view class="row">
+          <pressable class="control" accessibilityRole="button" testID="map-prev" [disabled]="page() === 0"
+            (press)="movePage(-1)"><text>{{en() ? 'Previous' : 'Anterior'}}</text></pressable>
+          <text class="tick">{{page()+1}} / {{pageCount()}}</text>
+          <pressable class="control" accessibilityRole="button" testID="map-next" [disabled]="page()+1 >= pageCount()"
+            (press)="movePage(1)"><text>{{en() ? 'Next' : 'Siguiente'}}</text></pressable>
+        </view>
+      }
       <view class="row">
-        @for (region of scene.baseFeatures; track region.id) {
+        @for (region of regions(); track region.id) {
           <pressable class="key" accessibilityRole="button" [testID]="'map-key-'+region.id"
-            [accessibilityState]="{selected: region.id === level().view.selected}"
+            [accessibilityState]="{selected: selection()?.kind === 'region' && region.id === selection()?.id}"
             [accessibilityLabel]="region.name+' '+(region.value ?? (en() ? 'No data' : 'Sin datos'))"
             (press)="select(region.id)">
             <view class="swatch" [style.backgroundColor]="region.color"/>
@@ -77,6 +126,10 @@ interface Level {
     text { font-size: 15px; color: #16344a; }
     .title { font-size: 23px; font-weight: 700; }
     .plot { height: 276px; width: 100%; overflow: hidden; background-color: #e6f4f7; border-radius: 16px; }
+    .angle { position: absolute; left: 12px; top: 12px; background-color: #ffffff; padding: 8px; border-radius: 8px; }
+    .layer { position: absolute; }
+    .subtitle { font-weight: 600; }
+    .tick { flex-direction: row; align-items: center; gap: 5px; align-self: center; }
     .drawing { width: 100%; height: 100%; }
     .row { flex-direction: row; flex-wrap: wrap; gap: 8px; }
     .key, .control { flex-direction: row; gap: 8px; align-items: center; justify-content: center;
@@ -97,9 +150,12 @@ export class NativeMap {
   protected readonly level = computed(() => this.levels().at(-1)!);
   private readonly source = computed(() => this.level().data);
   private readonly roll = computed(() => this.level().view.roll);
+  protected readonly hidden = computed(() => this.level().view.hidden);
+  protected readonly scale = computed(() => legend(this.source()));
+  protected readonly format = (n: number) => Number(n.toFixed(2)).toLocaleString(this.en() ? 'en' : 'es');
   private readonly base = computed(() => {
     const size = this.size();
-    return size && layout(this.source(), size.width, size.height, this.roll());
+    return size && layout(this.source(), size.width, size.height, this.roll(), this.hidden());
   });
   private readonly camera = computed(() => this.level().view.camera);
   protected readonly frame = computed(() => {
@@ -109,25 +165,74 @@ export class NativeMap {
   });
   protected readonly selection = computed(() => {
     const {view, path} = this.level(), frame = this.frame();
-    const region = frame && view.selected !== undefined && getMapFeature(frame, view.selected);
-    return region ? describe(region, path) : undefined;
+    return frame && view.selected ? describe(frame, view.selected, path) : undefined;
   });
-  protected readonly drawing = computed(() => {
+  protected readonly hover = linkedSignal<NativeMapTarget | undefined>(() => {
+    this.frame();
+    return undefined;
+  });
+  protected readonly preview = computed(() => {
+    const target = this.hover(), frame = this.frame();
+    return target && frame ? describe(frame, target, this.level().path) : this.selection();
+  });
+  protected readonly baseSvg = computed(() => {
+    const result = this.base();
+    return result?.status === 'ok' ? renderBase(result.value) : '';
+  });
+  protected readonly overlay = computed(() => {
     const frame = this.frame();
-    return frame ? renderMapSvg(frame, this.level().view.selected) : '';
+    return frame ? renderOverlay(frame, this.preview()) : '';
   });
+  private readonly available = computed(() => {
+    const result = this.base();
+    return result?.status === 'ok' ? result.value.baseFeatures.filter(r => !r.classHidden) : [];
+  });
+  protected readonly hasMissing = computed(() => this.available().some(r => r.value === null));
+  protected readonly page = linkedSignal(() => { this.available(); return 0; });
+  protected readonly pageCount = computed(() => Math.ceil(this.available().length / 8));
+  protected readonly regions = computed(() => this.available().slice(this.page()*8, this.page()*8+8));
+
+  protected movePage(delta: number) {
+    this.page.update(page => Math.max(0, Math.min(this.pageCount()-1, page+delta)));
+  }
+
+  protected pointActive(layer: string, id: string) {
+    const active = this.selection();
+    return active?.kind === 'point' && active.layerId === layer && active.id === id;
+  }
+
+  protected toggleClass(index: number) {
+    const hidden = this.hidden();
+    this.update({hidden: hidden.includes(index) ? hidden.filter(i => i !== index) : [...hidden, index]});
+    if (this.level().view.selected && !this.selection()) this.choose();
+  }
 
   private readonly accessibility = inject(Accessibility);
   private animation?: number;
   private pan?: MapCamera;
   private pinch?: MapFrame;
   private angle = 0;
+  protected readonly pendingRoll = linkedSignal<number | undefined>(() => {
+    this.source();
+    return undefined;
+  });
+
+  private updateRoll(radians: number) {
+    if (!Number.isFinite(radians) || this.source().map.coordinateSpace !== 'geographic') return;
+    const roll = (this.angle + radians * 180 / Math.PI) % 360;
+    // Large geographic rotations reproject every vertex. Commit only the final angle.
+    if (this.source().map.vertexCount > 5000) this.pendingRoll.set(roll);
+    else this.rotate(roll - this.roll());
+  }
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.stop());
   }
 
-  exportSvg(): string { return this.drawing(); }
+  exportSvg(): string {
+    const frame = this.frame();
+    return frame ? renderMapSvg(frame, this.selection()) : '';
+  }
 
   protected measure(event: LayoutEvent) {
     const {width, height} = event.nativeEvent.layout;
@@ -142,14 +247,21 @@ export class NativeMap {
   }
 
   select(id?: string) {
-    this.update({selected: id});
+    this.choose(id === undefined ? undefined : {kind: 'region', id});
+  }
+
+  protected choose(target?: NativeMapTarget) {
+    this.hover.set(undefined);
+    this.update({selected: target});
     this.selected.emit(this.selection());
   }
 
   enter() {
-    const current = this.level(), id = this.selection()?.id;
-    const data = id !== undefined && current.data.children?.get(id);
-    if (!data || id === undefined) return;
+    const current = this.level(), selected = this.selection();
+    if (selected?.kind !== 'region') return;
+    const id = selected.id;
+    const data = current.data.children?.get(id);
+    if (!data) return;
     this.stop();
     this.levels.update(stack => [...stack, {data, path: [...current.path, id], view: home()}]);
     this.selected.emit(undefined);
@@ -164,6 +276,7 @@ export class NativeMap {
 
   reset() {
     this.stop();
+    this.pendingRoll.set(undefined);
     this.update({...home(), selected: undefined});
     this.selected.emit(undefined);
   }
@@ -184,6 +297,7 @@ export class NativeMap {
     if (!frame || !Number.isFinite(factor) || factor <= 0) return;
     this.stop();
     const to = zoom(frame, factor), from = frame.camera;
+    if (to.zoom === from.zoom) return;
     if (this.accessibility.reduceMotion()) return this.update({camera: to});
     const start = performance.now(), source = this.source();
     const tick = () => {
@@ -202,8 +316,12 @@ export class NativeMap {
   protected readonly gestures = computed(() => Gesture.Simultaneous(
     Gesture.Tap().maxDistance(8).runOnJS(true).onEnd((event, success) => {
       const frame = this.frame();
-      if (frame && success) this.select(regionAt(frame, event));
+      if (frame && success) this.choose(targetAt(frame, event));
     }),
+    Gesture.Hover().runOnJS(true).onUpdate(event => {
+      const frame = this.frame();
+      if (frame) this.hover.set(targetAt(frame, event));
+    }).onFinalize(() => this.hover.set(undefined)),
     Gesture.Pan().enabled(this.canPan()).maxPointers(1).minDistance(8).runOnJS(true)
       .onStart(() => { this.stop(); this.pan = this.frame()?.camera; })
       .onUpdate(event => {
@@ -221,6 +339,13 @@ export class NativeMap {
       }).onFinalize(() => { this.pinch = undefined; this.pinchZoom.set(undefined); }),
     Gesture.Rotation().runOnJS(true)
       .onStart(() => { this.angle = this.roll(); })
-      .onUpdate(event => this.rotate(this.angle + event.rotation * 180 / Math.PI - this.roll())),
+      .onUpdate(event => this.updateRoll(event.rotation))
+      .onFinalize((event, success) => {
+        if (success && this.pendingRoll() !== undefined) {
+          this.updateRoll(event.rotation);
+          this.rotate(this.pendingRoll()! - this.roll());
+        }
+        this.pendingRoll.set(undefined);
+      }),
   ));
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {getMapFeature, lonLatToPixel, prepareMap} from '@neural-maps/core';
-import {layout, viewport, regionAt, renderMapSvg, zoom} from '../dist/scene.js';
+import {preparePointLayer, getMapFeature, lonLatToPixel, prepareMap} from '@neural-maps/core';
+import {layout, viewport, regionAt, renderMapSvg, zoom, targetAt, renderBase, renderOverlay, legend} from '../dist/scene.js';
 
 function ok(result) {
   assert.equal(result.status, 'ok', JSON.stringify(result.diagnostic));
@@ -76,4 +76,31 @@ test('one SVG unit per measured point after resize, zoom and geographic roll',()
       assert.equal(regionAt(scene,xy),id);
     }
   }
+});
+
+test('Core symbols have priority only on their true footprint, including after camera changes',()=>{
+  const points=ok(preparePointLayer([
+    {id:'east',coordinate:[4,0],symbol:'diamond',value:0},
+  ],{id:'ports',radius:8}));
+  const marker={kind:'point',id:'east',layerId:'ports'};
+  for(const projection of ['equalEarth','mercator','miller','equirectangular']){
+    const base=ok(layout({...data,projection,pointLayers:[points]},380,240,15));
+    const camera=zoom(base,1.3,point(base,4,0));
+    const scene=ok(viewport({status:'ok',value:base},camera));
+    const pos=point(scene,4,0);
+    assert.deepEqual(targetAt(scene,pos),marker);
+    assert.deepEqual(targetAt(scene,{x:pos.x+6,y:pos.y+6}),{kind:'region',id:'east'});
+    assert.match(renderOverlay(scene,marker),/translate.*#f59e0b/);
+    assert.doesNotMatch(renderBase(base),/translate/);
+    assert.match(renderMapSvg(scene,marker),/translate/);
+  }
+});
+
+test('filtering by Core class removes the same polygon from drawing and picking',()=>{
+  const model={...data,scale:{classes:[{to:5,color:'#334455'},{from:6,color:'#668899'}]}};
+  assert.equal(legend(model).classes.length,2);
+  const filtered=ok(layout(model,360,240,0,[1]));
+  assert.equal(targetAt(filtered,point(filtered,4,0)),undefined);
+  assert.doesNotMatch(renderBase(filtered),/#668899/);
+  assert.equal(targetAt(filtered,point(filtered,-9,0)).id,'west');
 });
