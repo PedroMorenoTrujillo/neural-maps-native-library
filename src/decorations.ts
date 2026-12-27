@@ -29,7 +29,7 @@ export function imageBoxes(frame: MapFrame, images?: MapDecorations['images']) {
     const a = point.rotation*Math.PI/180;
     const x = point.x+dx*Math.cos(a)-dy*Math.sin(a);
     const y = point.y+dx*Math.sin(a)+dy*Math.cos(a);
-    return [{key:JSON.stringify([layer.id,point.id]),id:point.id,uri,x,y,width,height,
+    return [{key:JSON.stringify([layer.id,point.id]),layerId:layer.id,id:point.id,uri,x,y,width,height,
       rotation:point.rotation,opacity:point.opacity}];
   }));
 }
@@ -83,10 +83,21 @@ export function tileLabels(frame:MapFrame) {
   }));
 }
 
+export function labelsFor(frame:MapFrame,options:MapDecorations,slot?:'labels'|'markers') {
+  const captions=slot?options.captions?.filter(c=>!!c.marker===(slot==='markers')):options.captions;
+  const labels=slot!=='markers';
+  return [...mapCaptions(frame,captions),...(labels&&options.lineLabels?lineLabels(frame):[]),
+    ...(labels&&options.tileLabels?tileLabels(frame):[])];
+}
+
 export function decorationSvg(frame: MapFrame, options: MapDecorations) {
-  const images=imageBoxes(frame,options.images).map(i=>
+  return decorationMarkup(imageBoxes(frame,options.images),labelsFor(frame,options));
+}
+
+export function decorationMarkup(boxes:ReturnType<typeof imageBoxes>,texts:ReturnType<typeof labelsFor>) {
+  const images=boxes.map(i=>
     `<image href="${i.uri}" x="${i.x-i.width/2}" y="${i.y-i.height/2}" width="${i.width}" height="${i.height}" opacity="${i.opacity}" preserveAspectRatio="none" transform="rotate(${i.rotation} ${i.x} ${i.y})"/>`);
-  const labels=[...mapCaptions(frame,options.captions),...(options.lineLabels?lineLabels(frame):[]),...(options.tileLabels?tileLabels(frame):[])].map(l=>{
+  const labels=texts.map(l=>{
     const text=l.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
     return `<text x="${l.x}" y="${l.y}" transform="rotate(${l.rotation} ${l.x} ${l.y})" text-anchor="middle" dominant-baseline="central" font-size="11" stroke="white" stroke-width="3" paint-order="stroke" fill="#123249">${text}</text>`;
   });

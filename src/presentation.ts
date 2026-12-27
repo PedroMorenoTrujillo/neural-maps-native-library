@@ -48,7 +48,13 @@ export function worldTile(frame:MapFrame,tile:Pick<RasterTile,'column'|'row'|'z'
   return png(size,size,raw);
 }
 
-export function insetView(result:MapResult<MapFrame>,inset?:{id:string;zoom:number}):MapResult<MapFrame> {
+export interface InsetCamera {
+  id:string;
+  zoom:number;
+  panX?:number;
+  panY?:number;
+}
+export function insetView(result:MapResult<MapFrame>,inset?:InsetCamera):MapResult<MapFrame> {
   return result.status==='ok'&&inset?
-    withInsetCamera(result.value,inset.id,{zoom:inset.zoom,panX:0,panY:0}):result;
+    withInsetCamera(result.value,inset.id,{zoom:inset.zoom,panX:inset.panX??0,panY:inset.panY??0}):result;
 }

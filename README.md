@@ -141,8 +141,20 @@ Con `editLayer` se arrastran los puntos de esa capa tras una pulsación larga. E
 
 ### Offline XYZ, insets and vector order
 
-Use a Core Mercator raster layer and a synchronous PNG resolver in `raster`. The renderer accepts local PNG data URIs only. Cache by tile key. `worldTile` samples an unpadded square global Mercator frame at 64 pixels per tile, suitable for previews. The grid displays XYZ coordinates. Rotation is disabled for this projection-bound background. Rectangular `insets` accept an independent `insetZoom` input with id and zoom. Use `layerOrder` for source, area, route and point layers. Native drawing and hit testing use the Core stack. Native text and image decorations stay above the vector stack. Set six-digit hex colors in `paint` and choose dots or hatch for a visual texture.
+Use a Core Mercator raster layer and a synchronous PNG resolver in `raster`. The renderer accepts local PNG data URIs only. Cache by tile key. `worldTile` samples an unpadded square global Mercator frame at 64 pixels per tile, suitable for previews. The grid displays XYZ coordinates. Rotation is disabled for this projection-bound background. Rectangular `insets` accept an independent `insetZoom` input with id and zoom. Use `layerOrder` for source, area, route and point layers. Native drawing and hit testing use the Core stack. Order text via the Core labels or markers slot (set marker on a caption) and images via the ID of their point layer. Set six-digit hex colors in `paint` and choose dots or hatch for a visual texture.
 
 ### XYZ local, recuadros y orden vectorial
 
-Usa una capa ráster Mercator de Core con una función síncrona en `raster` que devuelva imágenes PNG locales en URI de datos. Guarda cada tesela por clave. `worldTile` muestrea una vista mundial Mercator cuadrada sin márgenes a 64 píxeles por tesela para previsualización. La rejilla indica las coordenadas XYZ. El fondo mantiene fija la orientación. Los recuadros rectangulares de `insets` admiten una entrada independiente `insetZoom` con id y zoom. `layerOrder` controla la fuente, áreas, rutas y puntos mediante el orden de Core, también al pulsar. Los textos e imágenes nativos permanecen encima de la pila vectorial. `paint` admite colores hexadecimales de seis cifras y texturas de puntos o trazos.
+Usa una capa ráster Mercator de Core con una función síncrona en `raster` que devuelva imágenes PNG locales en URI de datos. Guarda cada tesela por clave. `worldTile` muestrea una vista mundial Mercator cuadrada sin márgenes a 64 píxeles por tesela para previsualización. La rejilla indica las coordenadas XYZ. El fondo mantiene fija la orientación. Los recuadros rectangulares de `insets` admiten una entrada independiente `insetZoom` con id y zoom. `layerOrder` controla la fuente, áreas, rutas y puntos mediante el orden de Core, también al pulsar. Ordena el texto mediante labels o markers (activa marker en el rótulo) y las imágenes mediante el ID de la capa de puntos. `paint` admite colores hexadecimales de seis cifras y texturas de puntos o trazos.
+
+### Inset interaction and nested sectors
+
+Pinch inside a rectangular inset to zoom about the local focus. One-finger panning is enabled above 1×. Tapping picks in the original map coordinate system. Cancelled gestures restore their initial camera. Bind `insetCameraChange` back to `insetZoom` to synchronize an external controller with id, zoom, panX and panY. The main camera is independent.
+
+A chart part can supply children with id, value and six-digit hex color. Positive children whose values sum to the parent subdivide its angular span in the outer ring. Invalid subtotals fall back to a single parent sector. Sector events identify the actual part. Supply area edits through `areaLayers` to retain the camera during geometry changes.
+
+### Gestos del recuadro y sectores anidados
+
+Pellizca dentro del recuadro rectangular para ampliar alrededor del foco local. A partir de un zoom superior a 1× puedes desplazarlo con un dedo. El toque selecciona en el sistema de coordenadas original. Cancelar recupera la cámara inicial. Vincula `insetCameraChange` a `insetZoom` para sincronizar id, zoom, panX y panY con los controles externos. La cámara principal es independiente.
+
+Cada sector admite hijos con id, valor y color hexadecimal de seis cifras. Si sus valores positivos suman el total del padre, se distribuyen en su arco exterior. Con subtotales inválidos solo se muestra el padre. El evento identifica el sector tocado. Usa `areaLayers` para conservar la cámara al editar geometrías.

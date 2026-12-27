@@ -39,6 +39,8 @@ export function highlightSvg(frame:MapFrame,items?:readonly Highlight[]) {
 
 export interface MapCaption {
   id:string;
+  /** Place this caption in the Core markers slot instead of labels. */
+  marker?:boolean;
   target:Extract<Highlight,{kind:'region'|'point'}>;
   text:string;
   rotation?:number;
@@ -60,13 +62,15 @@ export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[]) {
   })):[];
 }
 
+export interface ChartPart {id:string;value:number;color:string}
 export interface RegionChart {
   id:string;
   radius:number;
   hole?:number;
   /** Offset from the feature anchor in fractions of the viewport. */
   offset:XY;
-  parts:readonly {id:string;value:number;color:string}[];
+  /** Children are drawn in an outer ring when their values sum to the parent. */
+  parts:readonly (ChartPart & {children?:readonly ChartPart[]})[];
 }
 export interface ChartHit {regionId:string;partId:string;value:number}
 const tau=2*Math.PI;
@@ -82,10 +86,22 @@ function charts(frame:MapFrame,rows:readonly RegionChart[]) {
     const total=parts.reduce((sum,p)=>sum+p.value,0);
     if(!total || !Number.isFinite(total)) return [];
     let angle=0;
-    const slices=parts.map(part=>{
+    const slices=parts.flatMap(part=>{
       const start=angle;
       angle+=tau*(part.value/total);
-      return {...part,start,end:angle};
+      const end=angle;
+      const children=part.children??[];
+      const valid=children.length>0 && children.every(c=>Number.isFinite(c.value)&&c.value>0&&/^#[a-f0-9]{6}$/i.test(c.color))
+        && Math.abs(children.reduce((sum,c)=>sum+c.value,0)-part.value)<=part.value*1e-9;
+      const split=valid?inner+(radius-inner)*.58:radius;
+      const parent={id:part.id,value:part.value,color:part.color,start,end,inner,outer:split};
+      if(!valid)return [parent];
+      let childEnd=start;
+      return [parent,...children.map((child,i)=>{
+        const childStart=childEnd;
+        childEnd=i===children.length-1?end:childEnd+(end-start)*(child.value/part.value);
+        return {...child,start:childStart,end:childEnd,inner:split,outer:radius};
+      })];
     });
     return [{id:row.id,x,y,anchor:f.anchor,radius,inner,slices}];
   });
@@ -96,7 +112,7 @@ export function chartAt(frame:MapFrame,point:XY,rows:readonly RegionChart[]=[]):
     const dx=point.x-c.x,dy=point.y-c.y,d=Math.hypot(dx,dy);
     if(d<c.inner || d>c.radius) continue;
     const angle=(Math.atan2(dx,-dy)+tau)%tau;
-    const part=c.slices.find(s=>angle>=s.start&&angle<s.end);
+    const part=c.slices.find(s=>angle>=s.start&&angle<s.end&&d>=s.inner&&d<=s.outer);
     if(part) return {regionId:c.id,partId:part.id,value:part.value};
   }
 }
@@ -109,8 +125,8 @@ export function chartSvg(frame:MapFrame,rows:readonly RegionChart[]=[]) {
     const arc=(a:number,b:number,r:number,dir:number)=>[(a+b)/2,b].map(end=>
       'A'+r+' '+r+' 0 0 '+dir+' '+at(end,r)).join('');
     return c.slices.map(s=>{
-      const outer='M'+at(s.start,c.radius)+arc(s.start,s.end,c.radius,1);
-      const inner='L'+at(s.end,c.inner)+(c.inner?arc(s.end,s.start,c.inner,0):'');
+      const outer='M'+at(s.start,s.outer)+arc(s.start,s.end,s.outer,1);
+      const inner='L'+at(s.end,s.inner)+(s.inner?arc(s.end,s.start,s.inner,0):'');
       return `<path d="${outer+inner}Z" fill="${s.color}" stroke="#ffffff" stroke-width="1"/>`;
     });
   });

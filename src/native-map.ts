@@ -1,4 +1,4 @@
-import {insetView,rasterTiles,paint} from './presentation.js';
+import {insetView,rasterTiles,paint,type InsetCamera} from './presentation.js';
 import {mapCaptions,chartAt,dragCoordinate,type PointDrag,type Highlight,type ChartHit,type MapCaption,type RegionChart} from './studio.js';
 import {surfaceImage} from './surface.js';
 import {clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
@@ -12,7 +12,7 @@ import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
 import {cameraForView, type Position, fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, describeBubbleScale, describeColorScale, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
-  clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, targetAt, viewport, zoom,
+  clusterCamera, describe, home, layout, legend, renderBase, renderMapSvg, renderOverlay, orderedLayers, targetAt, viewport, zoom,
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
@@ -27,8 +27,8 @@ interface Level {
   imports: [Image, View, Text, Pressable, NativeGesture, NgIcon],
   template: `
     <text class="title" accessibilityRole="header">{{level().data.title}}</text>
-    <view class="plot" testID="map-plot" [style.backgroundColor]="background()" [style.height]="plotHeight()" (layout)="measure($event)"
-          [gesture]="gestures()" [collapsable]="false">
+    <view class="plot" testID="map-plot" [style.backgroundColor]="background()" [style.height]="plotHeight()" (layout)="measure($event)" [collapsable]="false">
+      <view class="drawing" [gesture]="gestures()" [collapsable]="false">
       @if (frame(); as scene) {
         <view class="drawing" pointerEvents="none" [accessible]="false"
               [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants">
@@ -49,6 +49,22 @@ interface Level {
                   height:scene.height*scene.viewTransform.scale,opacity:texture.opacity}"/>
             }
           </view>
+          @if (layers(); as planes) {
+            @for (plane of planes; track plane.key) {
+              <view class="plane" [testID]="'map-plane-'+plane.key" [collapsable]="false">
+                @if (plane.svg) { <ng-icon class="drawing" [svg]="plane.svg"/> }
+                @for (item of plane.images; track item.key) {
+                  <image class="layer" [testID]="'map-image-'+item.id" [src]="item.uri" resizeMode="stretch"
+                    [style]="{left:item.x-item.width/2,top:item.y-item.height/2,width:item.width,height:item.height,
+                      opacity:item.opacity,transform:'rotate('+item.rotation+'deg)'}"/>
+                }
+                @for (label of plane.labels; track label.id) {
+                  <text class="line-caption" [testID]="'map-caption-'+label.id" [numberOfLines]="1" [allowFontScaling]="false"
+                    [style]="{left:label.x-label.width/2,top:label.y-8,width:label.width,transform:'rotate('+label.rotation+'deg)'}">{{label.text}}</text>
+                }
+              </view>
+            }
+          } @else {
           @if (overlay(); as drawing) { <ng-icon class="drawing" [svg]="drawing"/> }
           @for (item of images(); track item.key) {
             <image class="layer" [testID]="'map-image-'+item.id" [src]="item.uri" resizeMode="stretch"
@@ -63,11 +79,6 @@ interface Level {
             <text class="line-caption" testID="map-line-label" [numberOfLines]="1" [allowFontScaling]="false"
               [style]="{left:label.x-label.width/2,top:label.y-8,width:label.width,transform:'rotate('+label.rotation+'deg)'}">{{label.text}}</text>
           }
-          @for (inset of insetDrawings();track inset.id){
-            <view class="layer" [testID]="'inset-'+inset.id" [style]="{left:inset.x,top:inset.y,
-              width:inset.width,height:inset.height,overflow:'hidden',backgroundColor:'#e6f4f7',borderColor:'#345367',borderWidth:1}">
-              <ng-icon class="drawing" [svg]="inset.svg"/>
-            </view>
           }
           @for (group of groups(); track group.key) {
             <text class="count" [style.left]="group.x-18" [style.top]="group.y-9"
@@ -86,6 +97,15 @@ interface Level {
         }
       } @else if (size()) {
         <text accessibilityRole="alert">{{en() ? 'Map unavailable' : 'Mapa no disponible'}}</text>
+      }
+      </view>
+      @for (inset of insetDrawings();track inset.id){
+        <view class="layer" [testID]="'inset-'+inset.id" [collapsable]="false" [gesture]="inset.gesture"
+          [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"
+          [style]="{left:inset.x,top:inset.y,width:inset.width,height:inset.height,overflow:'hidden',backgroundColor:'#e6f4f7'}">
+          <view class="drawing" pointerEvents="none"><ng-icon class="drawing" [svg]="inset.svg"/></view>
+          <view class="inset-border" pointerEvents="none"/>
+        </view>
       }
     </view>
     @if (frame(); as scene) {
@@ -327,6 +347,8 @@ interface Level {
     .plot { width: 100%; overflow: hidden; background-color: #e6f4f7; border-radius: 16px; }
     .angle { position: absolute; left: 12px; top: 12px; background-color: #ffffff; padding: 8px; border-radius: 8px; }
     .layer { position: absolute; }
+    .plane { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+    .inset-border { position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-color: #345367; border-width: 1px; }
     .subtitle { font-weight: 600; }
     .tick { flex-direction: row; align-items: center; gap: 5px; align-self: center; }
     .drawing { width: 100%; height: 100%; }
@@ -344,12 +366,21 @@ export class NativeMap {
   /** A new focus animates the camera. Null requests the home view; undefined leaves it alone. */
   readonly focus = input<{center: Position; zoom: number} | null>();
   /** Repaint root values without resetting camera, selection or the current drill path. */
+  readonly areaLayers=input<NativeMapData['areaLayers']>();
   readonly regionData = input<readonly MapDatum[]>();
   /** Replace the root route series by stable layer and feature IDs, without losing the camera. */
   readonly routeLayers = input<readonly PreparedRouteLayer[]>();
   readonly pointLayers = input<readonly PreparedPointLayer[]>();
   readonly locale = input<'es' | 'en'>('es');
-  readonly insetZoom=input<{id:string;zoom:number}>();
+  readonly insetZoom=input<InsetCamera>();
+  readonly insetCameraChange=output<InsetCamera>();
+  private readonly insetCameras=linkedSignal(()=>{
+    this.source();
+    const controlled=this.insetZoom();
+    const cameras=new Map<string,InsetCamera>();
+    if(controlled)cameras.set(controlled.id,controlled);
+    return cameras;
+  });
   readonly highlights=input<readonly Highlight[]>();
   readonly captions=input<readonly MapCaption[]>();
   readonly charts=input<readonly RegionChart[]>();
@@ -377,15 +408,16 @@ export class NativeMap {
     const source=this.source();
     const rows=this.atRoot() ? this.regionData() : undefined;
     const routes=this.atRoot() ? this.routeLayers() : undefined;
+    const areas=this.atRoot()?this.areaLayers():undefined;
     const points=this.atRoot() ? this.pointLayers() : undefined;
     const globeCenter=this.center();
-    if (!rows && !routes && !points && !globeCenter) return source;
+    if (!rows && !routes && !points && !globeCenter && !areas) return source;
     return {...source,globeCenter,data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
-      pointLayers:points ?? source.pointLayers};
+      pointLayers:points ?? source.pointLayers,areaLayers:areas??source.areaLayers};
   });
   protected readonly scale = computed(() => legend(this.model()));
   protected readonly credits = computed(() => {
-    const data=this.source();
+    const data=this.model();
     return [...new Set([data.map.source.attribution,...(data.raster?[data.raster.layer.source.attribution]:[]),...(data.tileLayers??[]).map(l=>l.source.attribution),...(data.areaLayers??[]).map(l=>l.map.source.attribution)])];
   });
   protected regionText(id:string,name:string,value:number|null,accessible=false) {
@@ -408,7 +440,8 @@ export class NativeMap {
   private readonly camera = computed(() => this.level().view.camera);
   protected readonly frame = computed(() => {
     const base = this.base();
-    const result = base && insetView(viewport(base, this.camera()),this.insetZoom());
+    let result=base && viewport(base,this.camera());
+    if(result)for(const camera of this.insetCameras().values())result=insetView(result,camera);
     return result?.status === 'ok' ? result.value : undefined;
   });
   protected readonly selection = computed(() => {
@@ -428,7 +461,58 @@ export class NativeMap {
     const frame=this.frame();
     return frame?rasterTiles(frame,this.source().raster):[];
   });
+  // A sibling recognizer prevents the parent from also consuming an inset drag.
+  // Keep the same recognizer until the pinch ends, even as the scale crosses 1.
+  private readonly insetLocks=signal(new Map<string,boolean>());
+  private readonly insetModes=computed(()=>this.frame()?.insets.map(i=>({
+    id:i.id,pan:this.insetLocks().get(i.id)??(i.frame.camera.zoom>1),
+  }))??[],{equal:(a,b)=>a.length===b.length && a.every((v,i)=>v.id===b[i].id&&v.pan===b[i].pan)});
+  private readonly insetGestures=computed(()=>new Map(
+    this.insetModes().map(({id,pan})=>[id,this.createInsetGesture(id,pan)]),
+  ));
+  private createInsetGesture(id:string,canPan:boolean){
+    let pinch:MapFrame|undefined,pan:MapCamera|undefined;
+    const inset=()=>this.frame()?.insets.find(i=>i.id===id);
+    const apply=(camera:MapCamera)=>{
+      const view=inset();
+      if(!view)return;
+      const result=viewport({status:'ok',value:view.frame},camera);
+      if(result.status!=='ok')return;
+      const cameraState={id,...result.value.camera};
+      this.insetCameras.update(all=>new Map(all).set(id,cameraState));
+      this.insetCameraChange.emit(cameraState);
+    };
+    return Gesture.Simultaneous(
+      Gesture.Tap().withTestId('inset-tap-'+id).maxDistance(8).runOnJS(true).onEnd((e,ok)=>{
+        const view=inset(),frame=this.frame();
+        if(ok && view && frame) this.choose(targetAt(frame,{x:e.x+view.bounds.left,y:e.y+view.bounds.top},undefined,this.source()));
+      }),
+      Gesture.Pan().withTestId('inset-pan-'+id).enabled(canPan).maxPointers(1).minDistance(8).runOnJS(true)
+        .onStart(()=>{pan=pinch?undefined:inset()?.frame.camera;})
+        .onUpdate(e=>{
+          if(pan && e.numberOfPointers===1 && [e.translationX,e.translationY].every(Number.isFinite))
+            apply({...pan,panX:pan.panX+e.translationX,panY:pan.panY+e.translationY});
+        }).onFinalize((_,ok)=>{
+          if(!ok && pan)apply(pan);
+          pan=undefined;
+        }),
+      Gesture.Pinch().withTestId('inset-pinch-'+id).runOnJS(true)
+        .onStart(()=>{
+          pan=undefined;
+          pinch=inset()?.frame;
+          this.insetLocks.update(all=>new Map(all).set(id,canPan));
+        }).onUpdate(e=>{
+          if(pinch && e.scale>0 && [e.scale,e.focalX,e.focalY].every(Number.isFinite))
+            apply(zoom(pinch,e.scale,{x:e.focalX,y:e.focalY}));
+        }).onFinalize((_,ok)=>{
+          if(!ok && pinch)apply(pinch.camera);
+          pinch=undefined;
+          this.insetLocks.update(all=>{const next=new Map(all);next.delete(id);return next;});
+        }),
+    );
+  }
   protected readonly insetDrawings=computed(()=>this.frame()?.insets.map(i=>({
+    gesture:this.insetGestures().get(i.id)!,
     id:i.id,x:i.bounds.left,y:i.bounds.top,width:i.frame.width,height:i.frame.height,
     svg:renderMapSvg(i.frame,this.selection()),
   }))??[]);
@@ -456,8 +540,12 @@ export class NativeMap {
   });
   private readonly decorations=computed(()=>{
     const source=this.source();
-    return {...source,highlights:this.highlights()??source.highlights,
+    return {...source,areaLayers:this.model().areaLayers,highlights:this.highlights()??source.highlights,
       captions:this.captions()??source.captions,charts:this.charts()??source.charts};
+  });
+  protected readonly layers=computed(()=>{
+    const frame=this.frame();
+    return frame && this.source().layerOrder?orderedLayers(frame,this.preview(),this.decorations()):undefined;
   });
   protected readonly overlay = computed(() => {
     const frame = this.frame();
@@ -512,7 +600,7 @@ export class NativeMap {
       Math.min((pages.get(id)??0)+step,Math.ceil(total/12)-1))));
   }
   protected readonly areaScales = computed(() => {
-    const data = this.source();
+    const data = this.model();
     return new Map((data.sharedScale ? [] : data.areaLayers ?? []).map(layer => {
       const values = layer.values.flatMap(d => d.value === null ? [] : [d.value]);
       const result = describeColorScale(layer.colorScale, values, {tickCount: 4});
@@ -745,12 +833,12 @@ export class NativeMap {
         if (this.motion()) {this.stop(); return;}
         const chart=chartAt(frame,event,this.decorations().charts);
         if(chart) {this.chartSelected.emit(chart);return;}
-        this.choose(targetAt(frame, event,this.surface(),this.source()));
+        this.choose(targetAt(frame, event,this.surface(),this.decorations()));
       }
     }),
     Gesture.Hover().runOnJS(true).onUpdate(event => {
       const frame = this.frame();
-      if (frame && !this.motion()) this.hover.set(targetAt(frame, event,this.surface(),this.source()));
+      if (frame && !this.motion()) this.hover.set(targetAt(frame, event,this.surface(),this.decorations()));
     }).onFinalize(() => this.hover.set(undefined)),
     (this.editLayer()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):
       this.globe()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))

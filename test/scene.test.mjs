@@ -370,3 +370,64 @@ test('theme and texture preserve source geometry and reject untrusted paint',()=
   assert.doesNotMatch(svg,/url\(bad/);
   assert.equal(regionAt(frame,point(frame,4,0)),'east');
 });
+
+import {orderedLayers} from '../dist/scene.js';
+
+test('native planes and SVG export share the Core stack for text, images and source',()=>{
+  const pin=ok(preparePointImage({width:12,height:16,anchor:[.5,.5]}));
+  const points=ok(preparePointLayer([{id:'one',coordinate:[4,0],symbol:pin}],{radius:20,id:'pins'}));
+  const images=new Map([[pin,'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=']]);
+  const captions=[{id:'p',text:'<city>',target:{kind:'point',id:'one',layerId:'pins'},rotation:30},
+    {id:'m',text:'West',marker:true,target:{kind:'region',id:'west'}}];
+  for(const zIndex of [-4,4]){
+    const model={...data,images,captions,pointLayers:[points],layerOrder:[
+      {target:{kind:'labels'},zIndex},{target:{kind:'point',layerId:'pins'},zIndex:-2},
+      {target:{kind:'markers'},zIndex:2}]};
+    const f=ok(layout(model,360,240,0));
+    const planes=orderedLayers(f,undefined,model);
+    const keys=planes.map(p=>p.key);
+    assert.deepEqual(keys,zIndex>0?['point-pins','source','markers','labels']:['labels','point-pins','source','markers']);
+    assert.equal(planes.find(p=>p.key==='point-pins').images.length,1);
+    const svg=renderMapSvg(f,undefined,model);
+    assert.equal(svg.split('<image ').length,2);
+    assert.equal(svg.split('&lt;city&gt;').length,2);
+    assert.ok(svg.indexOf('<image ')<svg.indexOf('#abcdef'));
+    assert.equal(svg.indexOf('&lt;city&gt;')>svg.indexOf('#abcdef'),zIndex>0);
+    assert.equal(targetAt(f,point(f,4,0),undefined,model).kind,zIndex>0?'point':'region');
+  }
+});
+
+test('child sectors partition the parent angle, with a safe fallback for bad subtotals',()=>{
+  const {x,y}=getMapFeature(frame,'east').anchor;
+  const chart={id:'east',radius:30,hole:0,offset:{x:0,y:0},parts:[
+    {id:'wind',value:60,color:'#112233',children:[
+      {id:'a',value:36,color:'#445566'},{id:'b',value:24,color:'#778899'}]},
+    {id:'hydro',value:40,color:'#334455'},
+  ]};
+  const hit=(dx,dy)=>chartAt(frame,{x:x+dx,y:y+dy},[chart])?.partId;
+  assert.equal(hit(10,0),'wind');
+  assert.equal(hit(25,0),'a');
+  assert.equal(hit(0,25),'b');
+  assert.equal(hit(-25,0),'hydro');
+  assert.match(chartSvg(frame,[chart]),/#778899/);
+  chart.parts[0].children[1].value=20;
+  assert.equal(hit(25,0),'wind');
+  assert.doesNotMatch(chartSvg(frame,[chart]),/#778899/);
+});
+
+test('inset pan and focal zoom survive simultaneous main camera changes',()=>{
+  for(const [w,h] of [[320,240],[550,280]]){
+    const base=layout({...data,insets:[{id:'small',featureIds:['east'],
+      viewport:{x:3,y:61,width:35,height:35,units:'percent'},padding:4,zoomLimits:[1,5]}]},w,h,0);
+    const f=ok(base),inner=f.insets[0].frame;
+    const camera=zoom(inner,2,{x:inner.width*.45,y:inner.height*.55});
+    const settings={id:'small',...camera,panX:camera.panX+6};
+    const main=ok(insetView(viewport(base,zoom(f,1.3)),settings));
+    const actual=main.insets[0].frame.camera;
+    assert.equal(actual.zoom,2);
+    assert.ok(Math.abs(actual.panX-settings.panX)<1e-6);
+    assert.ok(Math.abs(actual.panY-settings.panY)<1e-6);
+    assert.equal(main.camera.zoom,1.3);
+    assert.equal(f.insets[0].frame.camera.zoom,1);
+  }
+});
