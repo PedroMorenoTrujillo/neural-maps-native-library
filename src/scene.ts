@@ -74,7 +74,10 @@ export function layout(data: NativeMapData, width: number, height: number, roll:
     routeLayers: data.routeLayers, pointLayers: data.pointLayers, hiddenColorClasses: {regions: hidden},
     width, height, padding: 14, zoomLimits: [1, data.maxZoom ?? 12],
     projection: data.map.coordinateSpace === 'planar' ? 'planar'
-      : {name: data.projection ?? 'equirectangular', rotation: [0, 0, roll]},
+      // Pole-touching periodic cells cannot be tilted in Core's cylindrical projections.
+      : data.surface && 'wrapLongitude' in data.surface && data.surface.wrapLongitude
+        ? {name:data.projection ?? 'equirectangular',centralMeridian:((roll+540)%360+360)%360-180}
+        : {name: data.projection ?? 'equirectangular', rotation: [0, 0, roll]},
     regionNames: data.names, data: [...data.data],
     colorScale: data.scale ?? (data.data.length ? undefined : {missingColor:'#94b6c4'}),
   });

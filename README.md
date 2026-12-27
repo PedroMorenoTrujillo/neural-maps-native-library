@@ -112,3 +112,5 @@ EN — Set `surface: {layerId: layer.id, method: 'bilinear'}` for a first area l
 
 La imagen PNG local usa hasta 224 píxeles por lado. La cámara reutiliza esa textura al ampliar. El SVG vuelve a muestrear la vista actual. Con escala compartida o rejilla incompatible se mantienen los vectores.
 The local PNG uses up to 224 pixels per side. Zoom reuses this texture. SVG export resamples the current viewport. Shared scales or incompatible grids retain vector fills. Device performance and visual sharpness at high zoom still require hardware checks.
+
+Con `wrapLongitude: true` el giro cambia el meridiano central para evitar inclinar las celdas polares. With `wrapLongitude: true`, rotation changes the central meridian to keep polar cells valid.

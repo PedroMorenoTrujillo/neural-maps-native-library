@@ -61,3 +61,15 @@ test('sampled surfaces preserve cell ownership, transparent margins and continuo
   assert.notEqual(nearest.uri,image.uri);
   assert.equal(surfaceImage(frame,{...data,sharedScale:{}}),undefined);
 });
+
+test('wrapped polar grids rotate by meridian without invalidating the scene',()=>{
+  const layer=ok(prepareGeoHeatmapLayer(Array.from({length:36},(_,i)=>({
+    id:String(i),coordinate:[-175+i*10,85],value:i,
+  })),{id:'polar',colSize:10,rowSize:10,source}));
+  const data={map,data:[],areaLayers:[layer],surface:{layerId:'polar',wrapLongitude:true,method:'bilinear'}};
+  for(const projection of ['equalEarth','mercator','miller','equirectangular']) {
+    const f=ok(layout({...data,projection},320,240,30));
+    const point=sourceCoordinateToPixel(f,[35,85]);
+    assert.equal(targetAt(f,point)?.id,'21');
+  }
+});
