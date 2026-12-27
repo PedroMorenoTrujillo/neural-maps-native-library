@@ -652,3 +652,100 @@ test('reference activation routes to the owning view and rejects wrong views or 
   assert.equal(resolveReference(f,{...target,kind:'point'},[]),undefined);
   assert.equal(resolveReference(f,{...target,kind:'bubble'},[]),undefined);
 });
+
+import {gestureView,linkedCameras} from '../dist/insets.js';
+import {tipAnchor,tipPlacement} from '../dist/tooltip-placement.js';
+
+const insetSpec={id:'small',featureIds:['east'],shape:'ellipse',padding:3,
+  zoomLimits:[1,3],viewport:{x:3,y:61,width:33,height:31,units:'percent'}};
+
+test('syncInsetZoom mirrors the absolute scale, keeps centers and skips controlled cameras',()=>{
+  const base=ok(layout({...data,insets:[insetSpec]},380,260,0));
+  const root=ok(insetView({status:'ok',value:base},{id:'small',zoom:1.5,panX:7,panY:-5}));
+  const open=()=>false;
+  assert.deepEqual(linkedCameras(root,'main',6,open).get('small'),{zoom:3,panX:14,panY:-10});
+  assert.deepEqual(linkedCameras(root,'small',2,open).get('main'),{zoom:2,panX:0,panY:0});
+  assert.equal(linkedCameras(root,'main',1,open).size,0,'panning alone must not rescale an inset');
+  for(const id of ['small','main']){
+    assert.equal(linkedCameras(root,id,2,v=>v==='main').size,0);
+    assert.equal(linkedCameras(root,id,2,v=>v==='small').size,0);
+  }
+  assert.equal(root.insets[0].frame.camera.zoom,1.5);
+  assert.equal(root.camera.zoom,1);
+});
+
+test('ellipse and polygon gestures use Core ownership and scale logical deltas only inside',()=>{
+  for(const [w,h] of [[310,218],[735,311]]){
+    for(const shape of [{shape:'ellipse'},{shape:undefined,fieldUnits:'percent',field:[{x:50,y:0},{x:100,y:100},{x:0,y:100}]}]){
+      const root=ok(layout({...data,insets:[{...insetSpec,...shape}]},w,h,0));
+      const {bounds:b,frame:f}=root.insets[0];
+      const center={x:(b.right-b.left)/2,y:(b.bottom-b.top)/2};
+      const edge=gestureView(root,'small',{x:1,y:1});
+      const inner=gestureView(root,'small',center);
+      assert.equal(edge.id,'main');
+      assert.deepEqual(edge.delta(center),center);
+      assert.deepEqual(edge.anchor(center),{x:b.left+center.x,y:b.top+center.y});
+      assert.equal(inner.id,'small');
+      assert.ok(Math.abs(inner.delta(center).x-f.width/2)<1e-8);
+      assert.ok(Math.abs(inner.anchor(center).y-f.height/2)<1e-8);
+      assert.equal(gestureView(root,'missing',center),undefined);
+    }
+  }
+});
+
+test('Core resolves tooltip anchors after inset scaling, and pointer coordinates override only pointer mode',()=>{
+  for(const [w,h] of [[320,216],[720,300]]){
+    const base=ok(layout({...data,insets:[insetSpec]},w,h,0));
+    const item={kind:'region',id:'east',viewId:'small'};
+    const feature=getMapFeature(base,'east','small');
+    assert.deepEqual(tipAnchor(base,item,'point',{x:0,y:0}),feature.anchor);
+    assert.deepEqual(tipAnchor(base,item,'pointer',{x:10,y:15}),{x:10,y:15});
+    assert.deepEqual(tipAnchor(base,item,'fixed'),{x:w/2,y:h/2});
+    assert.equal(tipAnchor(base,{...item,id:'missing'},'point'),undefined);
+  }
+});
+
+test('floating placement flips at edges, clamps overrides and falls back for oversized blocks',()=>{
+  const size={width:100,height:40},anchor={x:170,y:12},errors=[];
+  const place=(options,point=anchor,box=size)=>tipPlacement(frame,point,box,{position:'pointer',...options},e=>errors.push(e));
+  assert.deepEqual(place({placement:'top'}),{x:120,y:24});
+  assert.deepEqual(place({placement:'left',offset:4},{x:10,y:150}),{x:14,y:130});
+  assert.deepEqual(place({position:'fixed',fixedPosition:'bottom-right'}),{x:248,y:188});
+  assert.deepEqual(place({position:'fixed',fixedPosition:'top-left',offset:0}),{x:8,y:8});
+  assert.deepEqual(place({positioner:c=>{
+    assert.equal(Object.isFrozen(c.bounds),true);
+    return {x:-30,y:1000};
+  }}),{x:8,y:192});
+  assert.equal(errors.length,0);
+  for(const positioner of [()=>({x:NaN,y:4}),()=>{throw Error('custom')}])
+    assert.deepEqual(place({positioner}),place({}));
+  assert.equal(errors.length,2);
+  assert.equal(place({},anchor,{width:45,height:400}),undefined);
+});
+
+test('item rules filter a point before selection and shared tooltip limits, independently of hover',async()=>{
+  const {sharedTooltip}=await import('../dist/tooltip.js');
+  const pin=ok(preparePointLayer([{id:'pin',coordinate:[4,0]}],{id:'ports',radius:8}));
+  const options={...data,pointLayers:[pin],interaction:{layers:{ports:{items:{pin:{selection:false,tooltip:false}}}}}};
+  const f=ok(layout(options,360,240,0)),xy=point(f,4,0);
+  assert.equal(targetAt(f,xy,undefined,options,'hover').id,'pin');
+  assert.equal(targetAt(f,xy,undefined,options).kind,'region');
+  const tip=sharedTooltip(f,xy,{maxItems:1},options.interaction);
+  assert.equal(tip.items.length,1);
+  assert.equal(tip.primary.kind,'region');
+  assert.equal(targetAt(f,xy,undefined,{...options,interaction:{regions:{items:{[tip.primary.id]:{selection:false}}},layers:options.interaction.layers}}),undefined);
+});
+
+test('SVG item states respect class, layer and item priorities without allowing paint injection',()=>{
+  const pin=ok(preparePointLayer([{id:'pin',coordinate:[4,0]}],{id:'ports',radius:8}));
+  const layer={classNames:{pin:'nm-style-hub'},classes:{hub:{fill:'#337799'}},
+    items:{pin:{stroke:'url(https://example.invalid/x)',states:{selected:{fill:'#993366'},hover:{fill:'#553388'}}}}};
+  const options={...data,pointLayers:[pin],itemAppearance:{kinds:{point:{fill:'#112233'}},layers:{ports:layer}}};
+  const f=ok(layout(options,360,240,0)),at=point(f,4,0),target=targetAt(f,at,undefined,options);
+  const initial=renderMapSvg(f,undefined,options);
+  assert.ok(initial.includes('#337799'));
+  assert.ok(!initial.includes('example.invalid'));
+  assert.ok(renderMapSvg(f,target,options).includes('#993366'));
+  assert.ok(renderMapSvg(f,target,{...options,hoveredItem:target}).includes('#553388'));
+  assert.ok(renderMapSvg(f,target,{...options,layerOrder:[{target:{kind:'point',layerId:'ports'},zIndex:4}]}).includes('#993366'));
+});

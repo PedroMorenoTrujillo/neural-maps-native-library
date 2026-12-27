@@ -4,6 +4,8 @@ export interface NativeNavigation {
   doubleClick?: 'feature' | 'zoom' | false;
   panBounds?: 'map' | 'none';
   zoomFactor?: number;
+  /** Mirror absolute zoom between uncontrolled views, retaining each center. */
+  syncInsetZoom?: boolean;
   transitionDuration?: number;
   maxClusterZoomFactor?: number;
   drag?: 'pan' | 'rotate-globe';

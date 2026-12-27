@@ -360,3 +360,24 @@ const tooltip: NativeTooltipOptions = {
 **ES**. `sharedTooltip` consulta Core en la vista superior y excluye capas con seguimiento o tooltip desactivado antes de limitar los resultados. El puntero o el toque aportan el píxel. Las listas usan el formato individual. El contenido estructurado admite título y líneas de texto con color hexadecimal, tamaño de 10 a 48, cursiva y negrita. Límites de 64 líneas, 128 fragmentos por línea, 256 en total y 4096 caracteres. Los rótulos de punto y región combinan el estilo de mapa, `labels.kinds` y `labels.layers`, en ese orden. El evento `pointer` incluye acción, vista, píxel y coordenadas de Core cuando existen. `data.changed` detalla los conjuntos sustituidos por referencia. Se puede escuchar con `onEvent` o `subscribe` y recoger errores del suscriptor con `onEventError`. Las transiciones de recuadros son independientes. Un gesto o nuevo destino cancela el anterior. Se respeta el movimiento reducido.
 
 **EN**. `sharedTooltip` queries Core in the topmost view. Disabled layers are excluded before the hit limit. Pointer and touch supply a pixel. Lists use single-item formatting. Titles and lines support text runs with hex colors, sizes from 10 to 48, italic and bold. Limits are 64 lines, 128 runs per line, 256 total and 4096 characters. Point and region captions merge map defaults, `labels.kinds` and `labels.layers` in order. Pointer events include action, view, pixel and available Core coordinates. The `data.changed` list reports replaced series by reference. Use `onEvent` or `subscribe` and handle subscriber errors through `onEventError`. Inset transitions are independent. Gestures and new targets interrupt them. Reduced motion is respected.
+
+### Recuadros, interacción y tooltips / Insets, interaction and tooltips
+
+**ES**. Las cámaras son independientes por defecto. Con `navigation.syncInsetZoom: true`, un cambio de zoom aplicado replica el nivel absoluto alrededor del centro de cada vista mediante Core, con sus propios límites. Un desplazamiento sin zoom no se replica. Se excluyen cámaras controladas y recuadros vinculados a `insetZoom`. Los cambios derivados no vuelven a emitir el evento original. Al iniciar un gesto sobre una esquina transparente, Core identifica la vista que hay debajo. La vista de inicio mantiene el gesto hasta que termina o se cancela.
+
+**EN**. Cameras are independent by default. With `navigation.syncInsetZoom: true`, an applied zoom change mirrors the absolute level around each view’s center through Core, subject to that view’s limits. Panning alone is local. Controlled cameras and insets bound to `insetZoom` are excluded. Derived changes do not echo the original event. Core picks the underlying view when a gesture starts over a transparent corner. The initial view retains ownership until completion or cancellation.
+
+```ts
+const options = {
+  navigation: { syncInsetZoom: true },
+  tooltip: { position: 'point', placement: 'top', offset: 10 },
+  interaction: { layers: { cities: { items: { madrid: { selection: false } } } } },
+  itemAppearance: { layers: { cities: { items: {
+    madrid: { fill: '#125071', states: { hover: { fill: '#bc5524' } } }
+  } } } }
+} as const;
+```
+
+**ES**. Las reglas `interaction.regions.items[id]` e `interaction.layers[layerId].items[id]` separan seguimiento, selección, hover y tooltip. Las reglas de estilo para puntos, burbujas, agrupaciones, rutas y teselas combinan tipo, clase, capa, clase local e identificador. Los estados son `hover`, `selected` e `inactive`. Se admiten colores #RRGGBB, opacidades entre 0 y 1 y grosor de 0 a 64 según la geometría. El tooltip se muestra debajo del mapa por defecto. Para superponerlo se puede elegir `point`, `pointer` o `fixed`. La función opcional `positioner` recibe medidas locales y su resultado se limita al área disponible.
+
+**EN**. Rules under `interaction.regions.items[id]` and `interaction.layers[layerId].items[id]` separate tracking, selection, hover and tooltip eligibility. Point, bubble, cluster, route and tile styles combine kind, class, layer, local class and item ID. States include `hover`, `selected` and `inactive`. Supported values include #RRGGBB colors, opacity from 0 to 1 and stroke width from 0 to 64 where applicable. Tooltips appear below the map by default. Choose `point`, `pointer` or `fixed` for an overlay. The optional `positioner` receives local measurements and its result is clamped to the available area.

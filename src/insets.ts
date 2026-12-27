@@ -1,4 +1,4 @@
-import type {MapInsetFrame,XY} from '@neural-maps/core';
+import {mapInsetAt,getMapView,zoomCamera,type MapCamera,type MapFrame,type MapInsetFrame,type XY} from '@neural-maps/core';
 import {paint} from './presentation.js';
 
 export function insetSize(i:MapInsetFrame) {
@@ -22,4 +22,36 @@ export function clipInset(i:MapInsetFrame,body:string,index:number) {
   const border=stroke?'<path d="'+path+'" stroke="'+paint(i.borderColor,'#94a3b8')+'" stroke-width="'+stroke+'" fill="none"/>':'';
   return '<defs><clipPath id="'+id+'"><path d="'+path+'"/></clipPath></defs>'+
     '<g clip-path="url(#'+id+')"><path d="'+path+'" fill="'+paint(i.background,'#ffffff')+'"/>'+body+border+'</g>';
+}
+
+// Apply one absolute zoom to the other uncontrolled views. Core owns focal
+// transforms and each destination's limits. Derived cameras never feed back.
+export function linkedCameras(frame:MapFrame,origin:string,zoom:number,
+    controlled:(id:string)=>boolean) {
+  const changes=new Map<string,MapCamera>();
+  const source=getMapView(frame,origin);
+  if(!source||controlled(origin)||source.camera.zoom===zoom)return changes;
+  for(const id of ['main',...frame.insets.map(i=>i.id)]){
+    if(id===origin||controlled(id))continue;
+    const target=getMapView(frame,id)!;
+    const camera=zoomCamera(target,zoom/target.camera.zoom);
+    if(camera.zoom!==target.camera.zoom)changes.set(id,camera);
+  }
+  return changes;
+}
+
+// The gesture handler covers a rectangular native View. Pick the actual
+// owner once, before the drag crosses a clipped edge or another viewport.
+export function gestureView(root:MapFrame,hostId:string,origin?:XY){
+  const host=root.insets.find(i=>i.id===hostId);
+  if(!host)return;
+  const screen=(p:XY)=>({x:p.x+host.bounds.left,y:p.y+host.bounds.top});
+  const start=origin&&screen(origin);
+  const target=start?mapInsetAt(root,start.x,start.y):host;
+  const local=(p:XY)=>target?insetPoint(target,p):p;
+  return {root,id:target?.id??'main',frame:target?.frame??root,delta:local,
+    anchor(p:XY){
+      const xy=screen(p);
+      return target?local({x:xy.x-target.bounds.left,y:xy.y-target.bounds.top}):xy;
+    }};
 }

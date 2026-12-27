@@ -1,5 +1,6 @@
 import {queryMapItems,pixelToSourceCoordinate,type XY,type MapFrame,type MapQueryOptions,type MapQueryResult,type Position} from '@neural-maps/core';
 import {allows,type MapInteractionOptions,type NativeMapSelection} from './scene.js';
+import type {NativeTooltipPosition} from './tooltip-placement.js';
 import {paint} from './presentation.js';
 
 export interface NativeTooltipRun {
@@ -26,7 +27,7 @@ export interface NativeSharedTooltip extends Omit<MapQueryResult,'coordinateSpac
   readonly pixel:XY;
   readonly limit:number;
 }
-export interface NativeTooltipOptions extends NativeTooltipRule {
+export interface NativeTooltipOptions extends NativeTooltipRule, NativeTooltipPosition {
   enabled?:boolean;
   touch?:boolean;
   maxWidth?:number;
@@ -51,17 +52,25 @@ export function sharedTooltip(frame:MapFrame,pixel:XY,options:MapQueryOptions={}
   const kinds=regions&&allows(rules,{kind:'region'},'tooltip')?options.kinds:
     (options.kinds??['point','bubble','cluster','route','tile','area','marker'] as const).filter(k=>k!=='region');
   if(!Array.isArray(kinds)&&kinds!==undefined || kinds?.length===0)return;
-  const result=queryMapItems(frame,pixel.x,pixel.y,{...options,kinds,
+  const filterItems=!!rules?.regions?.items||Object.values(rules?.layers??{}).some(rule=>rule.items);
+  const limit=options.maxItems??16;
+  if(!Number.isInteger(limit)||limit<1||limit>256)return;
+  const result=queryMapItems(frame,pixel.x,pixel.y,{...options,kinds,maxItems:filterItems?256:limit,
     excludeLayers:excluded.length?[...new Set([...(options.excludeLayers??[]),...excluded])]:options.excludeLayers});
   if(result.status!=='ok'||!result.value.items.length)return;
   const {viewId}=result.value;
-  const items=Object.freeze(result.value.items.map(i=>i.aggregate?Object.freeze({...i,sourceValue:undefined}):i));
+  const matches=filterItems?result.value.items.filter(i=>allows(rules,{
+    kind:i.kind==='region'||i.kind==='area'||i.kind==='route'||i.kind==='tile'?i.kind:'point',
+    layerId:i.layerId,id:i.id,
+  },'tooltip')):result.value.items;
+  if(!matches.length)return;
+  const items=Object.freeze(matches.slice(0,limit).map(i=>i.aggregate?Object.freeze({...i,sourceValue:undefined}):i));
   const primary=items[0],space=primary.coordinateSpace;
   const sourceCoordinate=space==='grid'?primary.sourceCoordinate:
     viewId?pixelToSourceCoordinate(frame,pixel.x,pixel.y,viewId):undefined;
   return Object.freeze({...result.value,items,primary,pixel:Object.freeze({x:pixel.x,y:pixel.y}),source:frame.source,
     coordinateSpace:space,sourceCoordinate,coordinate:space==='geographic'?sourceCoordinate:undefined,
-    limit:options.maxItems??16}) satisfies NativeSharedTooltip;
+    limit,truncated:result.value.truncated||matches.length>limit}) satisfies NativeSharedTooltip;
 }
 
 export function tooltipBlock(value:NativeTooltipValue) {
