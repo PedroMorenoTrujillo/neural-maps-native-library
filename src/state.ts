@@ -32,7 +32,7 @@ export interface ClassVisibility {
 }
 
 export function dataChanges(before:NativeMapData,after:NativeMapData){
-  const fields={map:'map',measurements:'data',markers:'markers',captions:'captions',points:'pointLayers',routes:'routeLayers',
+  const fields={map:'map',measurements:'data',markers:'markers',captions:'captions',annotations:'annotationLayers',points:'pointLayers',routes:'routeLayers',
     areas:'areaLayers',tiles:'tileLayers',raster:'raster'} as const;
   const keys=Object.keys(fields) as (keyof typeof fields)[];
   return Object.freeze(keys.filter(k=>before[fields[k]]!==after[fields[k]]));

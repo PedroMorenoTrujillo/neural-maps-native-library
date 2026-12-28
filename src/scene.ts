@@ -1,3 +1,5 @@
+import type {PlannedAnnotation,PreparedAnnotationLayer} from './annotations.js';
+import {shapes,containsShape,shapeSvg} from './annotation-drawing.js';
 import {itemPaint,type NativeItemAppearance,type NativeItemPaintStyle,type PaintContext} from './item-appearance.js';
 import {clipInset,insetSize,insetPoint} from './insets.js';
 import type {ExportFragments,ViewFragments} from './export-layers.js';
@@ -20,7 +22,7 @@ import {
 import {routeSvg} from './routes.js';
 
 export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller' | 'lambertConformalConic' | 'orthographic';
-export type NativeMapTarget = {viewId?:string} & ({kind: 'region'; id: string} | {kind:'annotation';id:string} | {kind: 'marker'; id:string} | {kind: 'point'; layerId: string; id: string}
+export type NativeMapTarget = {viewId?:string} & ({kind: 'region'; id: string} | {kind:'annotation';id:string;layerId?:string} | {kind: 'marker'; id:string} | {kind: 'point'; layerId: string; id: string}
   | {kind: 'area'; layerId: string; id: string; surfaceValue?:number}
   | {kind: 'tile'; layerId: string; id: string}
   | {kind: 'route'; layerId: string; id: string});
@@ -51,7 +53,8 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   'markers' | 'colorAxes' | 'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
   description?: string;
   /** Fired once on activation, including proposals for a controlled selection. */
-  onAnnotationSelect?:(label:NativeLabelAnnotation)=>void;
+  annotationLayers?:readonly PreparedAnnotationLayer[];
+  onAnnotationSelect?:(label:NativeLabelAnnotation|PlannedAnnotation)=>void;
   onMarkerSelect?:(id:string)=>void;
   onRasterTileEvent?:(event:import('./remote.js').RasterTileEvent)=>void;
   onEvent?:(event:import('./state.js').NativeMapEvent)=>void;
@@ -119,7 +122,7 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
 }
 
 export type NativeMapSelection = NativeMapTarget & {
-  annotation?:NativeLabelAnnotation;
+  annotation?:NativeLabelAnnotation|PlannedAnnotation;
   colorValue?: number | null;
   memberIds?: readonly string[];
   name: string;
@@ -206,7 +209,7 @@ export interface NativeLabelAnnotation extends XY {
   readonly rotation:number;
 }
 
-type CaptionOptions=Pick<NativeMapData,'layerOrder'|'captions'|'labels'|'showLabels'>;
+type CaptionOptions=Pick<NativeMapData,'annotationLayers'|'layerOrder'|'captions'|'labels'|'showLabels'>;
 
 /** Only Core placements which survived collision resolution can be activated. */
 export function annotations(frame:MapFrame,options?:CaptionOptions):NativeLabelAnnotation[] {
@@ -232,6 +235,16 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
     options?:CaptionOptions & Pick<NativeMapData,'sectors'|'trackRegions'|'interaction'>,
     capability:'hover'|'selection'='selection'): NativeMapTarget | undefined {
   const inset=mapInsetAt(frame,point.x,point.y);
+  if(options?.annotationLayers?.length) {
+    const local=inset?insetPoint(inset,{x:point.x-inset.bounds.left,y:point.y-inset.bounds.top}):point;
+    const items=shapes(frame,options.annotationLayers);
+    for(let i=items.length-1;i>=0;i--){
+      const item=items[i];
+      if(item.viewId!==(inset?.id??'main'))continue;
+      const target={kind:'annotation' as const,id:item.id,layerId:item.layerId,viewId:item.viewId};
+      if(allows(options.interaction,target,capability)&&containsShape(frame,item,local))return target;
+    }
+  }
   if(inset) {
     const target=targetAt(inset.frame,insetPoint(inset,{x:point.x-inset.bounds.left,y:point.y-inset.bounds.top}),
       undefined,{interaction:options?.interaction,trackRegions:options?.trackRegions},capability);
@@ -312,6 +325,11 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
 
 export function describe(frame: MapFrame, target: NativeMapTarget, path: readonly string[],options?:CaptionOptions): NativeMapSelection | undefined {
   if(target.kind==='annotation') {
+    if(target.layerId!==undefined) {
+      const annotation=shapes(frame,options?.annotationLayers).find(a=>a.source.interactive&&
+        a.id===target.id&&a.layerId===target.layerId&&(!target.viewId||target.viewId===a.viewId));
+      return annotation && {...target,viewId:annotation.viewId,annotation,name:annotation.name,value:null,path};
+    }
     if(target.viewId && target.viewId!=='main')return;
     const annotation=annotations(frame,options).find(a=>a.id===target.id);
     return annotation && {...target,annotation,name:annotation.text,value:null,path};
@@ -355,7 +373,7 @@ export function resolveReference(frame:MapFrame,reference:NativeItemReference,pa
     if(!view)continue;
     if(kind==='marker'||kind==='annotation'||kind==='region') {
       if(kind==='marker'&&!view.markers.some(m=>m.id===id&&m.x>=0&&m.x<=view.width&&m.y>=0&&m.y<=view.height))continue;
-      const item=describe(frame,{kind,id,viewId},path,options);
+      const item=describe(frame,reference.kind==='annotation'?{...reference,viewId}:{kind,id,viewId},path,options);
       if(item)return item;
       continue;
     }
@@ -467,7 +485,7 @@ function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: Reado
   return parts.join('');
 }
 
-type Presentation=MapDecorations & PaintContext & Pick<NativeMapData,'paint'|'layerOrder'|'raster'|'surface'|'areaLayers'|'sharedScale'>;
+type Presentation=MapDecorations & PaintContext & Pick<NativeMapData,'annotationLayers'|'paint'|'layerOrder'|'raster'|'surface'|'areaLayers'|'sharedScale'>;
 // Native Text and Image cannot be children of the native SVG parser. Keep each
 // at its Core stack position, sharing these exact placements with SVG export.
 function stackParts(frame:MapFrame,target:NativeMapTarget|undefined,options:Presentation,surfaceId?:string,keepSlots=false) {
@@ -594,6 +612,8 @@ export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarge
   const stack=!!options.layerOrder || main?.targeted;
   const content=stack?ordered(frame,target,options,true,textureMarkup,raster?.id,image,main):polygons(frame,false,options)+textureMarkup+image+
     foreground(frame,options.highlights?undefined:target,undefined,options.images,raster?.id,undefined,options.surface?.showSourceBorders,options);
+  const notes=shapes(frame,options.annotationLayers);
+  const markup=(id:string)=>notes.filter(item=>item.viewId===id).map(item=>shapeSvg(item,true)).join('');
   const insets=frame.insets.map((i,index)=>{
     const view=extensions?.byView.get(i.id);
     const style={itemAppearance:options.itemAppearance,paintView:i.id};
@@ -602,15 +622,15 @@ export function renderMapSvg(frame: MapFrame, selected?: string | NativeMapTarge
     const size=insetSize(i);
     const layers=body+(view?.geometry.join('')??'')+(view?.screen.join('')??'')+(view?.foreground.join('')??'');
     return '<svg x="'+i.bounds.left+'" y="'+i.bounds.top+'" width="'+size.width+'" height="'+size.height+
-      '" viewBox="0 0 '+i.frame.width+' '+i.frame.height+'" overflow="hidden">'+clipInset(i,layers,index)+'</svg>';
+      '" viewBox="0 0 '+i.frame.width+' '+i.frame.height+'" overflow="hidden">'+clipInset(i,layers+markup(i.id),index)+'</svg>';
   }).join('');
   return svg(frame,metadata+background+backdrop+globeSvg(frame,options.sectors,options.activeSector)+content+
     (main?.geometry.join('')??'')+highlightSvg(frame,options.highlights)+chartSvg(frame,options.charts)+
     (stack?'':decorationSvg(frame,options))+(main?.screen.join('')??'')+(options.showLabels===false?'':clusterSvg(frame))+
-    (main?.foreground.join('')??'')+insets+(extensions?.overlay.join('')??''));
+    (main?.foreground.join('')??'')+markup('main')+insets+(extensions?.overlay.join('')??''));
 }
 
-export function insetSvg(i:MapFrame['insets'][number],target?:NativeMapTarget,context:PaintContext={}) {
+export function insetSvg(i:MapFrame['insets'][number],target?:NativeMapTarget,context:PaintContext={},notes='') {
   const overlay=foreground(i.frame,target,undefined,undefined,undefined,undefined,false,{...context,paintView:i.id});
-  return svg(i.frame,clipInset(i,polygons(i.frame)+overlay,0));
+  return svg(i.frame,clipInset(i,polygons(i.frame)+overlay+notes,0));
 }

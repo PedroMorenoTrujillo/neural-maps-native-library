@@ -232,9 +232,9 @@ off()
 
 **EN**. Restore a session snapshot on the same uncontrolled component, root map and drill path. Check `restored.status`. Snapshots are opaque and cannot be serialized. Hiding a tooltip keeps the selection. Subscriber failures reach `eventError`. Observe `layerVisibilityChange` and `colorClassVisibilityChange` when calling `setLayerVisibility(id, visible)` and `setColorClassVisibility('regions', index, visible)`. Enable `showLegend` for the layer key with `layerLabels` and `legendPosition` (`top-right` or `bottom-left`). False hides scales too. Enable `showLabels` for automatic region names when captions are absent. False hides captions, cluster counts, line and tile labels.
 
-**ES**. `exportColorLegendSvg()` y `exportBubbleLegendSvg()` devuelven SVG o texto vacío si falta la leyenda. `exportAnnotationsJson()` incluye solo los identificadores elegidos en `annotationSources` para etiquetas, conectores y polígonos de un anillo. La exportación PNG requiere que la aplicación aporte una función nativa de confianza que capture solo la vista medida y devuelva base64. Espera al fin de las animaciones y comprueba la licencia del ráster. Sin autorización de exportación, la captura remota se rechaza.
+**ES**. `exportColorLegendSvg()` y `exportBubbleLegendSvg()` devuelven SVG o texto vacío si falta la leyenda. `exportAnnotationsJson()` incluye las capas preparadas y los identificadores elegidos en `annotationSources` para etiquetas, conectores y polígonos de un anillo. La exportación PNG requiere que la aplicación aporte una función nativa de confianza que capture solo la vista medida y devuelva base64. Espera al fin de las animaciones y comprueba la licencia del ráster. Sin autorización de exportación, la captura remota se rechaza.
 
-**EN**. `exportColorLegendSvg()` and `exportBubbleLegendSvg()` return SVG or an empty string when unavailable. `exportAnnotationsJson()` includes only the caption IDs, connector layers and single-ring polygon layers named in `annotationSources`. Supply a trusted native plot capture adapter for `exportPng`. Wait for rendering to settle. Remote rasters require explicit export permission. The optional example below uses the app's own native module and returns a PNG data URI in memory.
+**EN**. `exportColorLegendSvg()` and `exportBubbleLegendSvg()` return SVG or an empty string when unavailable. `exportAnnotationsJson()` includes prepared annotation layers plus the caption IDs, connector layers and single-ring polygon layers named in `annotationSources`. Supply a trusted native plot capture adapter for `exportPng`. Wait for rendering to settle. Remote rasters require explicit export permission. The optional example below uses the app's own native module and returns a PNG data URI in memory.
 
 ```ts
 import {captureRef} from 'react-native-view-shot'
@@ -419,12 +419,12 @@ A Core marker uses `{kind:'marker',id}`. A point uses `{kind:'point',layerId,id}
 Bind `[selectedTarget]` to control selection. Pass `null` for an empty selection or `undefined` to let the map manage it. Callbacks also run for proposed selections awaiting approval. Subscribe to `selection` events and check `event.applied`. When measurements change, `preserveViewOnUpdate:true` keeps an available marker selected by ID.
 
 ```ts
-import type {NativeMapData, NativeLabelAnnotation} from '@neural-maps/native';
+import type {NativeMapData, NativeLabelAnnotation, PlannedAnnotation} from '@neural-maps/native';
 
 export function withStation(
   atlas: NativeMapData,
   onMarkerSelect: (id: string) => void,
-  onAnnotationSelect: (label: NativeLabelAnnotation) => void,
+  onAnnotationSelect: (label: NativeLabelAnnotation | PlannedAnnotation) => void,
 ): NativeMapData {
   return {
     ...atlas, preserveViewOnUpdate: true,
@@ -439,3 +439,48 @@ export function withStation(
 **ES**. La leyenda muestra el color y valor de la entidad activa, incluido el cero. Se omiten valores ausentes, grupos, marcadores, rótulos y clases ocultas o de otra página. Se pueden ajustar el fondo, el borde y la tipografía de las filas. El indicador está en la lista accesible y no se exporta como parte de la escala estática.
 
 **EN**. The legend shows the active item's color and value, including zero. Missing values, clusters, markers, captions and hidden or off-page classes are excluded. Rows support background, border and text styling. The indicator belongs to the accessible list and is omitted from static legend exports.
+
+## Anotaciones editables · Editable annotations
+
+**ES**. Prepara las capas con `prepareAnnotationLayer` o importa un documento de Web con `readAnnotationsJson`. Pasa el resultado válido en `NativeMapData.annotationLayers`. Cada capa tiene su espacio de identificadores. Activa una figura con `map.activateItem({kind:'annotation',layerId:'notes',id:'station'})`. Un rótulo interactivo de `MapCaption` es independiente y se identifica sin `layerId`. En `onAnnotationSelect`, comprueba si existe `source` para acceder a la forma planificada y sus anclajes.
+
+**EN**. Prepare layers with `prepareAnnotationLayer` or read a Web document with `readAnnotationsJson`. Assign the validated layers to `NativeMapData.annotationLayers`. IDs are scoped to a layer. Activate a shape with `map.activateItem({kind:'annotation',layerId:'notes',id:'station'})`. An interactive `MapCaption` has its own identity without a layer ID. In `onAnnotationSelect`, check for `source` before reading the planned shape and anchors.
+
+```ts
+import {
+  applyAnnotationEdit, createAnnotationEditor, prepareAnnotationLayer,
+  type AnnotationEditProposal, type NativeMap,
+} from '@neural-maps/native';
+
+export function editStation(map: NativeMap) {
+  const layer = prepareAnnotationLayer([{
+    kind: 'circle', id: 'station', name: 'Station', radius: 14,
+    anchor: {type: 'coordinate', coordinate: [-36, 25]},
+    style: {fill: '#2b90a0', stroke: '#103a60', strokeWidth: 2, opacity: .8},
+  }], {id: 'notes'});
+  if (layer.status !== 'ok' || map.setAnnotationLayers([layer.value]).status !== 'ok') return;
+  let last: AnnotationEditProposal | undefined;
+  const result = createAnnotationEditor(map, {
+    onCommit(proposal) {
+      if (applyAnnotationEdit(map, proposal).status === 'ok') last = proposal;
+    },
+  });
+  if (result.status !== 'ok') return;
+  const editor = result.value;
+  editor.select({layerId: 'notes', id: 'station'});
+  return {
+    east: () => editor.nudge({kind: 'annotation'}, {x: 4, y: 0}),
+    undo: () => last && applyAnnotationEdit(map, last, 'undo'),
+    redo: () => last && applyAnnotationEdit(map, last),
+    close: () => editor.destroy(),
+  };
+}
+```
+
+**ES**. Ejecuta el ejemplo con el mapa medido. Sustituye las capas de anotación actuales. Conecta `east`, `undo` y `redo` a botones accesibles. Para un vértice, usa `{kind:'anchor',index:0}` en `nudge`. En el mapa principal, mantén pulsado el control durante 260 ms y arrastra para previsualizar. Al soltar, la aplicación decide si aplica la propuesta. El segundo dedo cancela la edición. Llama a `close` al salir del modo de edición. La edición de puntos tiene prioridad si está activa.
+
+**EN**. Run the example after layout. It replaces existing annotation layers. Connect `east`, `undo` and `redo` to accessible buttons. Use `{kind:'anchor',index:0}` in `nudge` for a vertex. On the main plot, hold a handle for 260 ms and drag to preview. The application decides whether to apply the proposal on release. A second touch cancels the edit. Call `close` when leaving edit mode. Point editing takes precedence when enabled.
+
+**ES**. `exportAnnotationsJson()` guarda el formato `neural-map-annotations-export/1`. `importAnnotationsJson(text)` valida antes de sustituir las capas. Conserva los estilos de círculos, rectángulos redondeados, líneas, polígonos y rótulos multilínea con conector. Las fuentes múltiples de CSS se conservan en el JSON y el texto nativo usa la fuente del sistema. En los recuadros se puede mover con `nudge`. El arrastre de anclajes solo está disponible en la vista principal.
+
+**EN**. `exportAnnotationsJson()` writes `neural-map-annotations-export/1`. `importAnnotationsJson(text)` validates before replacing layers. Styling survives round trips for circles, rounded rectangles, polylines, polygons and multiline labels with connectors. CSS font stacks are preserved in JSON and rendered using the system font. Use `nudge` inside insets. Touch dragging of handles is limited to the main plot.

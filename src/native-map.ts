@@ -1,3 +1,6 @@
+import {editorFor} from './annotation-editor.js';
+import {getMapAnnotations,readAnnotationsJson,type PlannedAnnotation,type PreparedAnnotationLayer} from './annotations.js';
+import {shapes,shapeDrawing,shapeSvg} from './annotation-drawing.js';
 import {tipAnchor,tipPlacement} from './tooltip-placement.js';
 import {formatTooltipBlock,sharedTooltip,tooltipStyle} from './tooltip.js';
 import {supportsGlobeMotion} from './globe-motion.js';
@@ -171,6 +174,12 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
             }
           }
           }
+          @for (row of mainShapes();track row.key) {
+            <ng-icon class="drawing" [svg]="row.svg"/>
+            @for (line of row.texts;track $index) {
+              <text class="layer" [style]="line.style" [numberOfLines]="1" [allowFontScaling]="false">{{line.text}}</text>
+            }
+          }
           @for (group of groups(); track group.key) {
             <text class="count" [testID]="'cluster-count-'+group.layerId+'-'+group.id"
               [style]="{left:group.x-group.width/2,top:group.y-group.height/2,width:group.width,
@@ -200,6 +209,9 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
           <view class="drawing" pointerEvents="none" [accessible]="false"
             [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants">
             <ng-icon class="drawing" [svg]="inset.svg"/>
+            @for(line of inset.texts;track $index){
+              <text class="layer" [style]="line.style" [numberOfLines]="1" [allowFontScaling]="false">{{line.text}}</text>
+            }
           </view>
         </view>
       }
@@ -370,6 +382,16 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
             </pressable>
           }
         </view>
+      }
+      @for (row of shapeRows();track row.key) {
+        @if (row.item.source.interactive) {
+          <pressable class="key" accessibilityRole="button" [testID]="'map-shape-'+row.item.layerId+'-'+row.item.id"
+            [accessibilityState]="{selected:activeShape(row.item),disabled:!annotationSelectable(row.item)}"
+            [accessibilityLabel]="(en()?'Annotation':'Anotación')+' · '+row.item.name"
+            [disabled]="!annotationSelectable(row.item)" (press)="activateShape(row.item)">
+            <text class="label">{{row.item.name}}</text>
+          </pressable>
+        }
       }
       @for (note of notes();track note.id) {
         <pressable class="key" accessibilityRole="button" [testID]="'map-annotation-'+note.id"
@@ -814,7 +836,7 @@ export class NativeMap {
         .onEnd((e,ok)=>{
           if(state.multi||e.numberOfPointers>1)return;
           const frame=map.frame(),point=screen(e);
-          if(ok && point && frame)map.choose(targetAt(frame,point,undefined,map.source()),true,point);
+          if(ok && point && frame)map.choose(targetAt(frame,point,undefined,map.decorations()),true,point);
         })),
       Gesture.Pan().withTestId('inset-pan-'+id).enabled(canPan && this.touchEnabled()).maxPointers(1).minDistance(8).runOnJS(true)
         .onBegin(e=>{state.down={x:e.x,y:e.y};})
@@ -866,7 +888,13 @@ export class NativeMap {
     gesture:this.insetGestures().get(i.id)!,
     id:i.id,name:i.name,zoom:i.frame.camera.zoom,
     x:i.bounds.left,y:i.bounds.top,...insetSize(i),
-    svg:insetSvg(i,this.preview(),this.liveDecorations()),
+    texts:this.shapeRows().filter(row=>row.item.viewId===i.id).flatMap(row=>row.texts.map(({text,style})=>{
+      const scale=insetSize(i).width/i.frame.width;
+      return {text,style:{...style,left:style.left*scale,top:style.top*scale,width:style.width*scale,
+        height:style.height*scale,fontSize:style.fontSize*scale,lineHeight:style.lineHeight*scale}};
+    })),
+    svg:insetSvg(i,this.preview(),this.liveDecorations(),this.shapeRows().filter(row=>row.item.viewId===i.id)
+      .map(row=>shapeSvg(row.item,false,this.activeShape(row.item))).join('')),
   }))??[]);
   // Resizing Android's SVG bitmap at every animation tick replays every path.
   // Keep the vector viewport fixed until the gesture settles. The parent still
@@ -971,7 +999,7 @@ export class NativeMap {
     const showLabels=source.labels?.enabled===false ? false : source.showLabels??source.labels?.enabled;
     const captions=showLabels===false ? undefined : explicit ?? (showLabels
       ? this.available().map(r=>({id:r.id,text:r.name,target:{kind:'region' as const,id:r.id}})) : undefined);
-    return {...source,areaLayers:this.model().areaLayers,highlights:this.highlights()??source.highlights,
+    return {...source,annotationLayers:this.ownedNotes(),areaLayers:this.model().areaLayers,highlights:this.highlights()??source.highlights,
       showLabels,captions,charts:this.charts()??source.charts,
       tileLabels:showLabels!==false && source.tileLabels,
       lineLabels:showLabels!==false && source.lineLabels};
@@ -1155,7 +1183,7 @@ export class NativeMap {
     let checked=viewport(layout(model,size.width,size.height,view.roll,view.hidden),view.camera);
     for(const camera of snapshot.insets) checked=insetView(checked,camera);
     if (checked.status!=='ok') return checked;
-    if (view.selected && !describe(checked.value,view.selected,current.path,{...model,captions:this.captions()??model.captions}))
+    if (view.selected && !describe(checked.value,view.selected,current.path,{...model,annotationLayers:this.ownedNotes(),captions:this.captions()??model.captions}))
       return this.invalidState('The saved selection is no longer available.');
     this.stop();
     this.cancelInsets();
@@ -1333,6 +1361,7 @@ export class NativeMap {
     });
     inject(DestroyRef).onDestroy(() => {
       this.disposed=true;
+      this.editor()?.destroy();
       this.stop();
       this.cancelInsets();
       this.exportRegistry.destroy();
@@ -1394,8 +1423,60 @@ export class NativeMap {
     return result;
   }
 
+  // A new style or tooltip object must not undo an in-progress annotation edit.
+  private readonly ownedNotes=linkedSignal<NativeMapData,NativeMapData['annotationLayers']>({
+    source:this.source,
+    computation:(data,prior)=>prior&&prior.source.map===data.map&&prior.source.annotationLayers===data.annotationLayers
+      ?prior.value:data.annotationLayers,
+  });
+  readonly annotationLayersChange=output<readonly PreparedAnnotationLayer[]>();
+  getAnnotationLayers(){return this.ownedNotes()??[];}
+  isDestroyed(){return this.disposed;}
+  annotationSelectable(item:PlannedAnnotation){
+    return this.selectable('annotation',item.layerId,item.id);
+  }
+  setAnnotationLayers(layers:readonly PreparedAnnotationLayer[]):MapResult<MapFrame>{
+    const frame=this.frame();
+    if(!frame||this.disposed)return this.unavailable();
+    if(!Array.isArray(layers))return this.invalidTarget('Expected annotation layers.');
+    const planned=getMapAnnotations(frame,{annotationLayers:layers});
+    if(planned.status==='invalid')return planned;
+    const next=Object.freeze([...layers]);
+    this.editor()?.cancel('frame-changed');
+    this.ownedNotes.set(next);
+    const target=this.level().view.selected;
+    if(target?.kind==='annotation'&&target.layerId!==undefined&&!this.selection())this.choose();
+    this.annotationLayersChange.emit(next);
+    return {status:'ok',value:frame};
+  }
+  importAnnotationsJson(input:string):MapResult<MapFrame>{
+    const layers=readAnnotationsJson(input);
+    return layers.status==='ok'?this.setAnnotationLayers(layers.value):layers;
+  }
+  private readonly editor=editorFor(this);
+  private readonly shapeEditing=computed(()=>!!this.editor()?.touchEnabled()&&!this.editLayer());
+  protected readonly shapeRows=computed(()=>{
+    const frame=this.frame();
+    if(!frame)return [];
+    const editor=this.editor(),focus=editor?.selected(),preview=editor?.preview();
+    const active=this.preview();
+    return shapes(frame,this.ownedNotes()).map(item=>{
+      const match=(row?:{id:string;layerId?:string}|null)=>row?.id===item.id&&row.layerId===item.layerId;
+      return shapeDrawing(frame,preview&&match(preview)?preview:item,
+        active?.kind==='annotation'&&match(active),match(focus));
+    });
+  });
+  protected readonly mainShapes=computed(()=>this.shapeRows().filter(row=>row.item.viewId==='main'));
+  protected activeShape(item:PlannedAnnotation){
+    const target=this.selection();
+    return target?.kind==='annotation'&&target.id===item.id&&target.layerId===item.layerId;
+  }
+  protected activateShape(item:PlannedAnnotation){
+    this.activateItem({kind:'annotation',layerId:item.layerId,id:item.id,viewId:item.viewId});
+  }
+
   exportAnnotationsJson() {
-    return annotationsJson({...this.model(),captions:this.captions()??this.source().captions});
+    return annotationsJson({...this.model(),annotationLayers:this.ownedNotes(),captions:this.captions()??this.source().captions});
   }
 
   exportColorLegendSvg():string {
@@ -1669,7 +1750,8 @@ export class NativeMap {
     if(!item||!this.selectable(item.kind,'layerId' in item?item.layerId:undefined,item.id))
       return this.invalidTarget('Unknown or disabled item.');
     const {id,viewId}=item;
-    this.choose('layerId' in item?{kind:item.kind,id,viewId,layerId:item.layerId}:{kind:item.kind,id,viewId});
+    this.choose(item.kind==='annotation'?{kind:item.kind,id,viewId,layerId:item.layerId}:
+      'layerId' in item?{kind:item.kind,id,viewId,layerId:item.layerId}:{kind:item.kind,id,viewId});
     if(item.memberIds && this.externalSelection()===undefined && this.source().clusterZoom!==false)this.expand();
     return {status:'ok',value:item};
   }
@@ -1857,9 +1939,9 @@ export class NativeMap {
   // Keep the recognizers stable throughout a pan. At normal zoom the page owns vertical drag.
   private readonly pinchZoom = signal<number | undefined>(undefined);
   private readonly spins=computed(()=>this.globe() && this.source().navigation?.drag!=='pan');
-  private readonly doubleEnabled=computed(()=>this.touchEnabled() && this.source().navigation?.doubleClick!==false && !this.editLayer());
+  private readonly doubleEnabled=computed(()=>this.touchEnabled() && this.source().navigation?.doubleClick!==false && !this.editLayer() && !this.shapeEditing());
   private readonly canPan = computed(() => this.touchEnabled() && (this.source().touchInteraction==='map' ||
-    !!this.editLayer() || this.spins() || (this.pinchZoom() ?? this.camera().zoom) > 1));
+    this.shapeEditing() || !!this.editLayer() || this.spins() || (this.pinchZoom() ?? this.camera().zoom) > 1));
   protected readonly gestures = computed(() => this.createGestures());
 
   private createGestures() {
@@ -1889,11 +1971,12 @@ export class NativeMap {
         const frame = map.frame();
         if (frame && !map.motion()) map.pointHover(targetAt(frame, event,map.surface(),map.decorations(),'hover'),event);
       }).onFinalize(() => map.pointHover()),
-      (map.editLayer()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):
+      (map.editLayer()||map.shapeEditing()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):
         map.spins()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
         .enabled(map.canPan()).maxPointers(1).runOnJS(true)
         .onBegin(event=>{
           map.drag=undefined;
+          if(map.shapeEditing()){map.editor()?.begin(event);return;}
           const frame=map.frame(),layerId=map.editLayer();
           if(!frame||!layerId) return;
           const target=targetAt(frame,event);
@@ -1909,6 +1992,11 @@ export class NativeMap {
           touch.radius=map.panCenter ? map.frame()?.transform.scale ?? 0 : 0;
         })
         .onUpdate(event => {
+          if(map.shapeEditing()&&map.editor()?.isDragging()){
+            if(event.numberOfPointers!==1)map.editor()?.cancel('multitouch');
+            else if(map.pan)map.editor()?.move(event);
+            return;
+          }
           if(map.editLayer()){
             const frame=map.frame();
             if(!frame || !map.pan || !map.drag || event.numberOfPointers!==1) return;
@@ -1932,6 +2020,11 @@ export class NativeMap {
             zoom: map.pan.zoom, panX: map.pan.panX + event.translationX, panY: map.pan.panY + event.translationY,
           },map.source().navigation)});
         }).onFinalize((event,success) => {
+          const editing=map.editor()?.isDragging();
+          if(editing){
+            if(success&&map.pan&&event.numberOfPointers<=1)map.editor()?.move(event,true);
+            else map.editor()?.cancel();
+          }
           const drag=map.drag,frame=drag && map.frame();
           map.drag=undefined;
           if(drag && map.pan && frame){
@@ -1939,14 +2032,14 @@ export class NativeMap {
             map.pointDrag.emit({...drag,coordinate:coordinate??drag.coordinate,phase:coordinate?'commit':'cancel'});
           }
           map.settleTurn(success===false);
-          if(success===false && map.pan && !map.editLayer()){
+          if(success===false && map.pan && !map.editLayer() && !editing){
             if(map.panCenter)map.update({center:map.panCenter});
             else map.update({camera:map.pan});
           }
           map.panFrame=undefined; map.pan = undefined; map.panCenter=undefined;
         }),
       Gesture.Pinch().enabled(map.touchEnabled()).runOnJS(true)
-        .onStart(() => { touch.multi=true; map.settleTurn(); map.stop(); map.pan = undefined; map.pinch = map.frame(); map.pinchZoom.set(map.pinch?.camera.zoom); })
+        .onStart(() => { touch.multi=true; map.editor()?.cancel('multitouch'); map.settleTurn(); map.stop(); map.pan = undefined; map.pinch = map.frame(); map.pinchZoom.set(map.pinch?.camera.zoom); })
         .onUpdate(event => {
           if (map.pinch && event.scale > 0 && [event.scale, event.focalX, event.focalY].every(Number.isFinite)) {
             map.update({camera: constrainPan(map.pinch,zoom(map.pinch, event.scale, {x: event.focalX, y: event.focalY}),map.source().navigation)});

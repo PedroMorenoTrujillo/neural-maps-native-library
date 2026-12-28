@@ -1,3 +1,4 @@
+import {ownedAnnotationLayer} from './annotations.js';
 import {getPreparedPoint, type MapAnchor, type Position} from '@neural-maps/core';
 import type {NativeMapData} from './scene.js';
 import {paint} from './presentation.js';
@@ -41,9 +42,10 @@ export function legendSvg(groups:readonly {name:string;rows:readonly Row[]}[]):s
 // complete feature, hidden properties, credentials or application callbacks.
 export function annotationsJson(data:NativeMapData):string {
   const include=data.annotationSources;
-  const layers:object[]=[];
+  if(data.annotationLayers?.some(layer=>!ownedAnnotationLayer(layer)))throw Error('Use prepareAnnotationLayer or readAnnotationsJson before export.');
+  const layers:object[]=[...data.annotationLayers??[]];
   const add=(id:string,name:string,annotations:object[])=>{
-    if (annotations.length) layers.push({schema:'neural-map-annotations/1',id,name,
+    if (annotations.length&&!data.annotationLayers?.some(layer=>layer.id===id)) layers.push({schema:'neural-map-annotations/1',id,name,
       enabled:!data.hiddenLayers?.includes(id),annotations});
   };
   const coord=(coordinate:Position):MapAnchor=>({type:'source-coordinate',coordinate,coordinateSpace:data.map.coordinateSpace});
@@ -86,6 +88,8 @@ export function annotationsJson(data:NativeMapData):string {
       return {...row,style:{...row.style,...layer.style,fill:layer.colors[feature.id]??'none'}};
     }));
   }
+  if(new Set(layers.map(l=>(l as {id:string}).id)).size!==layers.length)
+    throw Error('Duplicate annotation layer ID.');
   return JSON.stringify({schema:'neural-map-annotations-export/1',layers},null,2);
 }
 

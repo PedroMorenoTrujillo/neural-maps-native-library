@@ -1,3 +1,7 @@
+export {prepareAnnotationLayer,getMapAnnotations,readAnnotationsJson} from './annotations.js';
+export type {AnnotationStyle,MapAnnotation,PreparedAnnotation,PreparedAnnotationLayer,AnnotationLayerOptions,PlannedAnnotation,MapAnnotationScene} from './annotations.js';
+export {createAnnotationEditor,type AnnotationEditorOptions,type MapAnnotationEditor} from './annotation-editor.js';
+export {applyAnnotationEdit,type AnnotationEditReference,type AnnotationEditTarget,type AnnotationEditProposal} from './annotation-edit.js';
 export type {NativeLabelAnnotation} from './scene.js';
 export type {MapMarker, PlannedMarker} from '@neural-maps/core';
 export {exportMapCsv, exportAreasCsv, exportTilesCsv, exportRoutesCsv, exportPointsCsv, type NativeCsvSource} from './csv.js';

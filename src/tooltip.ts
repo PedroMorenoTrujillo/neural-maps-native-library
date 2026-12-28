@@ -102,7 +102,7 @@ export function tooltipBlock(value:NativeTooltipValue) {
 
 export function formatTooltipBlock(item:NativeMapSelection,options:NativeTooltipOptions|undefined,
     fallback:()=>string,onError:(error:unknown)=>void,shared?:NativeSharedTooltip,format=String as (n:number)=>string) {
-  const layer='layerId' in item && options?.layers && Object.hasOwn(options.layers,item.layerId)
+  const layer='layerId' in item && item.layerId!==undefined && options?.layers && Object.hasOwn(options.layers,item.layerId)
     ? options.layers[item.layerId]:undefined;
   const kind=options?.kinds?.[item.memberIds?'cluster':item.kind];
   try {

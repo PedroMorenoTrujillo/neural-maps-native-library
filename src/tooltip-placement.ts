@@ -1,3 +1,4 @@
+import {annotationHandlePosition} from './annotation-edit.js';
 import {getMapView,resolveMapAnchor,type Bounds,type MapFrame,type XY} from '@neural-maps/core';
 import type {NativeMapTarget} from './scene.js';
 
@@ -23,12 +24,13 @@ export interface NativeTooltipPosition {
   positioner?:(context:NativeTooltipPositionContext)=>Readonly<XY>|undefined;
 }
 
-export function tipAnchor(frame:MapFrame,item:NativeMapTarget & {annotation?:XY},mode:NativeTooltipPositionContext['mode'],pixel?:XY) {
+export function tipAnchor(frame:MapFrame,item:NativeMapTarget & {annotation?:XY|import('./annotations.js').PlannedAnnotation},mode:NativeTooltipPositionContext['mode'],pixel?:XY) {
   if(mode==='pointer'&&pixel&&Number.isFinite(pixel.x)&&Number.isFinite(pixel.y))
     return {x:pixel.x,y:pixel.y};
   if(mode!=='fixed'){
     const {id,viewId}=item;
-    if(item.kind==='annotation')return item.annotation && {x:item.annotation.x,y:item.annotation.y};
+    if(item.kind==='annotation')return item.annotation && ('source' in item.annotation
+      ? annotationHandlePosition(frame,item.annotation,{kind:'annotation'}) : {x:item.annotation.x,y:item.annotation.y});
     if(item.kind==='marker') {
       const marker=getMapView(frame,viewId??'main')?.markers.find(m=>m.id===id);
       if(!marker)return;
