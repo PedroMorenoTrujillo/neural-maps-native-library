@@ -508,3 +508,15 @@ const colors: ColorLegendOptions = {
 **ES**. Con `projection: 'orthographic'`, usa `globeCenter: [-3.7, 40.4]` y `roll: 30` para centrar Madrid y girar 30° en sentido horario. El arrastre sigue los ejes visibles. `rotate(10)` suma otros 10° y `resetView()` recupera los 30° iniciales. Con `preserveViewOnUpdate`, cambiar el centro explícitamente conserva el zoom dentro de sus límites y elimina el desplazamiento anterior. Los mapas planos y ráster no admiten esta rotación.
 
 **EN**. With `projection: 'orthographic'`, set `globeCenter: [-3.7, 40.4]` and `roll: 30` to center Madrid and turn 30° clockwise. Drag follows the displayed axes. `rotate(10)` adds 10° and `resetView()` returns to the initial 30°. With `preserveViewOnUpdate`, explicitly changing the center keeps zoom within limits and clears the old pan. Planar maps and raster tiles do not support this rotation.
+
+### Coordenadas de gestos y rótulos
+
+Para un host que entregue coordenadas del dibujo, llama a `gestureViewAt(frame, inicio)` una vez al empezar. Conserva su resultado durante el gesto. `anchor(punto)` convierte la posición absoluta dentro del dibujo y `delta(desplazamiento)` convierte distancias al lienzo local. Las esquinas transparentes de un recuadro pertenecen al mapa inferior. Usa `doubleTapView` o `constrainPan` sobre el frame de esa vista y entrega la cámara a `setCamera` o `setInsetCamera`. En el editor de anotaciones selecciona primero la figura principal, usa `begin(punto)`, `move(punto)` y termina con `move(punto, true)` o `cancel()`. Los controles nativos ya conectan sus propios gestos.
+
+Core reserva espacio para los fondos de los rótulos. Una cifra que quedaría cortada en el borde se omite sin retirar el clúster ni cambiar su selección o sus datos.
+
+### Gesture coordinates and captions
+
+For a host supplying plot coordinates, call `gestureViewAt(frame, start)` once at contact. Keep the result through the gesture. Use `anchor(point)` for absolute positions within the plot and `delta(offset)` for distances on the local canvas. Transparent inset corners belong to the underlying view. Use `doubleTapView` or `constrainPan` with that view's frame and apply the camera via `setCamera` or `setInsetCamera`. To edit a selected main-view shape, call `begin(point)`, preview with `move(point)` and finish with `move(point, true)` or `cancel()`. Native controls already handle these gestures.
+
+Core reserves room for caption backgrounds. If the count would be cropped at a plot edge the label is omitted. The cluster, its data and the hit target remain intact.

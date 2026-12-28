@@ -15,6 +15,8 @@ export {worldTile,tilePng,rasterTiles,insetView,textureImage} from './presentati
 export type {NativeLabelOptions,NativeLabelRule} from './studio.js';
 export {sharedTooltip} from './tooltip.js';
 export type {NativeTooltipOptions,NativeSharedTooltip,NativeTooltipRun,NativeTooltipText,NativeTooltipValue,NativeTooltipRule,NativeTooltipFormatter,NativeTooltipContent} from './tooltip.js';
+export {gestureViewAt} from './insets.js';
+export {constrainPan,doubleTapView} from './navigation.js';
 export type {NativeNavigation} from './navigation.js';
 export {prepareGlobeMotion,type GlobeMotion} from './globe-motion.js';
 export {NativeMap} from './native-map.js';

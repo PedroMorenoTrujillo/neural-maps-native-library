@@ -653,7 +653,7 @@ test('reference activation routes to the owning view and rejects wrong views or 
   assert.equal(resolveReference(f,{...target,kind:'bubble'},[]),undefined);
 });
 
-import {gestureView,linkedCameras} from '../dist/insets.js';
+import {gestureView,gestureViewAt,linkedCameras} from '../dist/insets.js';
 import {tipAnchor,tipPlacement} from '../dist/tooltip-placement.js';
 
 const insetSpec={id:'small',featureIds:['east'],shape:'ellipse',padding:3,
@@ -682,6 +682,12 @@ test('ellipse and polygon gestures use Core ownership and scale logical deltas o
       const center={x:(b.right-b.left)/2,y:(b.bottom-b.top)/2};
       const edge=gestureView(root,'small',{x:1,y:1});
       const inner=gestureView(root,'small',center);
+      assert.equal(gestureViewAt(root,{x:b.left+1,y:b.top+1}).id,'main');
+      const origin={x:b.left+center.x,y:b.top+center.y};
+      const plotView=gestureViewAt(root,origin);
+      assert.equal(plotView.id,inner.id);
+      assert.deepEqual(plotView.anchor(origin),inner.anchor(center));
+      assert.deepEqual(plotView.delta({x:2,y:-1}),inner.delta({x:2,y:-1}));
       assert.equal(edge.id,'main');
       assert.deepEqual(edge.delta(center),center);
       assert.deepEqual(edge.anchor(center),{x:b.left+center.x,y:b.top+center.y});
@@ -839,4 +845,26 @@ test('only visible, interactive labels activate, with rotated bounds and stable 
   assert.notEqual(targetAt(frame,a,undefined,{...d,interaction:{annotations:{selection:false}}})?.kind,'annotation');
   assert.equal(describe(frame,target,[],{captions:[{...caption,interactive:false}]}),undefined);
   assert.equal(describe(frame,target,[],{captions:[{...caption,text:'Updated'}]}).name,'Updated');
+});
+
+import {clusterLabels as visibleCounts,clusterSvg as countSvg} from '../dist/decorations.js';
+test('edge clusters keep their hit geometry but never render a truncated count',()=>{
+  const points=[{id:'a',count:102,x:0,y:50},{id:'b',count:31,x:85,y:50},
+    {id:'c',count:201,x:34,y:94},{id:'d',count:65,x:26,y:9}];
+  const frame={width:100,height:100,pointLayers:[{id:'p',points}]};
+  assert.deepEqual(visibleCounts(frame).map(p=>p.count),[31,65]);
+  assert.deepEqual(visibleCounts(frame,new Map([[JSON.stringify(['p','a']),{x:50,y:35}]])).map(p=>p.count),[102,31,65]);
+  assert.doesNotMatch(countSvg(frame),/>102<|>201</);
+  assert.equal(points.length,4);
+});
+
+test('caption planning reserves the native background before choosing a fallback',()=>{
+  const f=ok(layout(data,360,240,0));
+  const row={id:'a',text:'Spain · 0',target:{kind:'region',id:'east'},offset:{x:-40,y:0}};
+  const [a]=mapCaptions(f,[row]);
+  const b={...row,id:'b',offset:{x:row.offset.x+a.width-1,y:0}};
+  assert.equal(mapCaptions(f,[row,b]).length,1);
+  const placed=mapCaptions(f,[row,{...b,positions:['center','below'],distance:20}]);
+  assert.equal(placed.length,2);
+  assert.ok(Math.abs(placed[0].y-placed[1].y)>16);
 });

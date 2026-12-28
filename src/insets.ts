@@ -48,6 +48,15 @@ export function gestureView(root:MapFrame,hostId:string,origin?:XY){
   const screen=(p:XY)=>({x:p.x+host.bounds.left,y:p.y+host.bounds.top});
   const start=origin&&screen(origin);
   const target=start?mapInsetAt(root,start.x,start.y):host;
+  return projection(root,target,screen);
+}
+
+/** Resolve the owner at contact start. Coordinates are relative to the measured plot. */
+export function gestureViewAt(root:MapFrame,origin:XY) {
+  return projection(root,mapInsetAt(root,origin.x,origin.y),p=>p);
+}
+
+function projection(root:MapFrame,target:MapInsetFrame|undefined,screen:(p:XY)=>XY) {
   const local=(p:XY)=>target?insetPoint(target,p):p;
   return {root,id:target?.id??'main',frame:target?.frame??root,delta:local,
     anchor(p:XY){

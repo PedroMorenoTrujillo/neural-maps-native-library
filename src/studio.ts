@@ -100,7 +100,9 @@ export function mapCaptions(frame:MapFrame,rows:readonly MapCaption[]=[],options
       align:style?.align,verticalAlign:style?.verticalAlign,priority:row.priority??style?.priority??1,
       distance:row.distance??style?.distance,positions:row.positions??style?.positions??['center' as const],fontSize,lineHeight}];
   });
-  const result=layoutLabels(candidates,{width:frame.width,height:frame.height,padding:3,maxLabels:80});
+  // Each native background adds three pixels per side, plus rounding of the
+  // measured width. Reserve that space before Core tries alternate positions.
+  const result=layoutLabels(candidates,{width:frame.width,height:frame.height,padding:8,maxLabels:80});
   return result.status==='ok'?result.value.labels.map(label=>{
     const lines=label.renderedLines!;
     const width=Math.ceil(Math.max(...lines.map(line=>line.width)))+6;

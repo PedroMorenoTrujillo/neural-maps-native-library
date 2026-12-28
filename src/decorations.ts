@@ -157,9 +157,13 @@ export function clusterLabels(frame:MapFrame, positions?:ReadonlyMap<string,XY>)
     const pos=positions?.get(key)??point;
     const style=point.clusterLabel;
     const size=style?.fontSize??12;
-    const width=Math.max(36,Math.ceil(size*String(point.count).length*.9)+4);
-    return [{key,layerId:layer.id,id:point.id,count:point.count,width,height:Math.ceil(size*1.5),
-      x:pos.x+(style?.offset?.[0]??0),y:pos.y+(style?.offset?.[1]??0),
+    const inkWidth=Math.ceil(size*String(point.count).length*.9)+4;
+    const width=Math.max(36,inkWidth),height=Math.ceil(size*1.5);
+    const x=pos.x+(style?.offset?.[0]??0),y=pos.y+(style?.offset?.[1]??0);
+    // Keep the underlying cluster selectable at the viewport edge. A cropped
+    // number can imply a different count, so draw it only when it fits.
+    if(x<inkWidth/2||x>frame.width-inkWidth/2||y<height/2||y>frame.height-height/2)return [];
+    return [{key,layerId:layer.id,id:point.id,count:point.count,width,height,x,y,
       color:style?.color??'#ffffff',size}];
   }));
 }

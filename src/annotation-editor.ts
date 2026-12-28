@@ -18,6 +18,10 @@ export interface AnnotationEditorOptions {
 export interface MapAnnotationEditor {
   select(reference:AnnotationEditReference|null):MapResult<true>;
   nudge(target:AnnotationEditTarget,delta:XY):MapResult<AnnotationEditProposal>;
+  /** Start on a selected shape or edit handle in plot coordinates. */
+  begin(start:XY):void;
+  /** Preview a drag, or submit its final position when commit is true. */
+  move(point:XY,commit?:boolean):void;
   isDragging():boolean;
   cancel():void;
   destroy():void;
@@ -57,6 +61,7 @@ export class EditorSession implements MapAnnotationEditor {
   isDragging(){return !!this.drag;}
   begin(start:XY) {
     this.cancel();
+    if(!Number.isFinite(start.x)||!Number.isFinite(start.y))return;
     const item=this.find(this.selected()),frame=this.map.getFrame();
     if(!frame||!item||!this.touchEnabled()||item.viewId!=='main')return;
     let target:AnnotationEditTarget={kind:'annotation'};
@@ -77,6 +82,7 @@ export class EditorSession implements MapAnnotationEditor {
   move(p:XY,commit=false) {
     const drag=this.drag;
     if(!drag)return;
+    if(!Number.isFinite(p.x)||!Number.isFinite(p.y))return this.cancel();
     if(drag.frame!==this.map.getFrame()||this.find(this.selected())?.source!==drag.item.source)
       return this.cancel('frame-changed');
     const result=proposeAnnotationEdit(this.map,drag.item,drag.target,{x:p.x-drag.start.x,y:p.y-drag.start.y});
