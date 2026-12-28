@@ -675,7 +675,7 @@ export class NativeMap {
       (name+(value!=null ? ' · '+this.formatData(value) : accessible ? (this.en()?' · No data':' · Sin datos') : ''));
   }
   private readonly tooltipHidden=linkedSignal(()=>{this.preview();return false;});
-  hideTooltip() { this.tooltipHidden.set(true); }
+  hideTooltip() { if(!this.disposed)this.tooltipHidden.set(true); }
   private readonly touchSelection=linkedSignal(()=>{this.source();return false;});
   private readonly measuredTip=signal<{width:number;height:number;text:string}|undefined>(undefined);
   protected measureTip(event:LayoutEvent) {
@@ -1210,6 +1210,7 @@ export class NativeMap {
   }
 
   restoreState(snapshot:NativeMapSnapshot): MapResult<MapFrame> {
+    if(this.disposed)return this.unavailable();
     const saved=this.snapshots.get(snapshot);
     if (!saved || saved[0].data.map!==this.data().map)
       return this.invalidState('Use a snapshot of this component and root map.');
@@ -1261,6 +1262,7 @@ export class NativeMap {
   }
 
   setLayerVisibility(id:string,visible:boolean):MapResult<MapFrame> {
+    if(this.disposed)return this.unavailable();
     if (typeof visible!=='boolean'||!this.frame()?.layers.some(layer=>layer.id===id))
       return this.invalidState('Unknown layer or invalid visibility.');
     const hidden=new Set(this.hiddenLayers());
@@ -1269,7 +1271,7 @@ export class NativeMap {
     const result=this.changeVisibility({hiddenLayers});
     if (result.status==='ok') {
       this.notify({type:'visibility',hiddenLayers});
-      this.layerVisibilityChange.emit(hiddenLayers);
+      if(!this.disposed)this.layerVisibilityChange.emit(hiddenLayers);
     }
     return result;
   }
@@ -1313,6 +1315,7 @@ export class NativeMap {
     return this.panels().map(({id,context,page,pageCount,classCount})=>({id,context,page,pageCount,classCount}));
   }
   setColorLegendPage(id:string,page:number):MapResult<MapFrame> {
+    if(this.disposed)return this.unavailable();
     const panel=panelById(this.panels(),id),frame=this.frame();
     if(!frame)return this.unavailable();
     if(!panel || !Number.isInteger(page) || page<0 || page>=panel.pageCount)
@@ -1321,12 +1324,13 @@ export class NativeMap {
       this.update({legendPages:new Map(this.level().view.legendPages).set(panel.id,page)});
       const change=Object.freeze({id:panel.id,context:panel.context,page,pageCount:panel.pageCount,classCount:panel.classCount});
       this.notify({type:'legendPage',change});
-      this.colorLegendPageChange.emit(change);
+      if(!this.disposed)this.colorLegendPageChange.emit(change);
     }
     return {status:'ok',value:frame};
   }
 
   setColorClassVisibility(legendId:string,index:number,visible:boolean):MapResult<MapFrame> {
+    if(this.disposed)return this.unavailable();
     return this.applyClass(panelById(this.panels(),legendId),index,visible,true);
   }
 
@@ -1353,7 +1357,7 @@ export class NativeMap {
         classIndex:index,visible,context:panel.context,applied:apply,hiddenClassIndices:next(panel.hidden),
         hiddenClasses:Object.freeze({regions:hidden,layers:Object.freeze(layerMasks)})});
       this.notify({type:'colorClass',change,applied:apply});
-      this.colorClassVisibilityChange.emit(change);
+      if(!this.disposed)this.colorClassVisibilityChange.emit(change);
     }
     return result;
   }
@@ -1365,6 +1369,7 @@ export class NativeMap {
 
   private readonly accessibility = inject(Accessibility);
   private animation?: number;
+  private cameraGeneration=0;
   private drag?:PointDrag;
   private pan?: MapCamera;
   private panFrame?: MapFrame;
@@ -1509,6 +1514,7 @@ export class NativeMap {
     return {status:'ok',value:frame};
   }
   importAnnotationsJson(input:string):MapResult<MapFrame>{
+    if(this.disposed)return this.unavailable();
     const layers=readAnnotationsJson(input);
     return layers.status==='ok'?this.setAnnotationLayers(layers.value):layers;
   }
@@ -1598,6 +1604,7 @@ export class NativeMap {
   }
 
   private update(patch: Partial<ViewState>,derived=false,link=true) {
+    if(this.disposed)return;
     const requestedCamera=patch.camera;
     const applied=!this.externalCamera();
     if(link && requestedCamera && !derived && applied && this.source().navigation?.syncInsetZoom){
@@ -1618,8 +1625,9 @@ export class NativeMap {
     });
     if (regroup) this.selected.emit(undefined);
     if (requestedCamera && !derived) {
+      const generation=this.cameraGeneration;
       this.notify({type:'camera',viewId:'main',camera:requestedCamera,applied});
-      this.cameraChange.emit({...requestedCamera});
+      if(!this.disposed&&generation===this.cameraGeneration)this.cameraChange.emit({...requestedCamera});
     }
   }
 
@@ -1628,10 +1636,11 @@ export class NativeMap {
 
   private unavailable() {
     return {status:'invalid', diagnostic:{code:'NO_FRAME', path:'frame',
-      message:'The map needs a valid measured layout.'}} as const;
+      message:this.disposed?'The map has been destroyed.':'The map needs a valid measured layout.'}} as const;
   }
 
   setCamera(camera: MapCamera): MapResult<MapFrame> {
+    if(this.disposed)return this.unavailable();
     const frame = this.frame();
     if (!frame) return this.unavailable();
     const result = viewport({status:'ok',value:frame},camera);
@@ -1689,6 +1698,7 @@ export class NativeMap {
   }
 
   setInsetCamera(id:string,camera:MapCamera):MapResult<MapFrame> {
+    if(this.disposed)return this.unavailable();
     this.cancelInset(id);
     return this.applyInset(id,camera);
   }
@@ -1732,6 +1742,7 @@ export class NativeMap {
   }
 
   setInsetView(id:string,center:Position,zoom?:number,animate=false):MapResult<MapCamera> {
+    if(this.disposed)return this.unavailable();
     const frame=this.frame();
     if(!frame)return this.unavailable();
     const view=frame.insets.find(i=>i.id===id);
@@ -1750,6 +1761,7 @@ export class NativeMap {
   }
 
   zoomBy(factor:number,viewId='main',animate=false):MapResult<MapCamera> {
+    if(this.disposed)return this.unavailable();
     const frame=this.frame();
     if(!frame)return this.unavailable();
     const view=getMapView(frame,viewId);
@@ -1760,6 +1772,7 @@ export class NativeMap {
   }
 
   resetView(viewId='main',animate=false):MapResult<MapCamera> {
+    if(this.disposed)return this.unavailable();
     const frame=this.frame();
     if(!frame)return this.unavailable();
     const view=getMapView(frame,viewId);
@@ -1788,6 +1801,7 @@ export class NativeMap {
   }
 
   focusRegion(id:string,viewId?:string,animate=false):MapResult<MapCamera> {
+    if(this.disposed)return this.unavailable();
     const frame=this.frame();
     if(!frame)return this.unavailable();
     const key=viewId??(getMapFeature(frame,id,'main')?.bounds?'main':
@@ -1842,6 +1856,7 @@ export class NativeMap {
   }
 
   setView(center: Position, zoom?: number, animate=false): MapResult<MapCamera> {
+    if(this.disposed)return this.unavailable();
     const frame = this.frame();
     if (!frame) return this.unavailable();
     const inset=Array.isArray(center)&&center.length===2&&center.every(Number.isFinite)?insetForCoordinate(frame,center):undefined;
@@ -1855,6 +1870,7 @@ export class NativeMap {
   }
 
   fitBounds(bounds: Bounds, options?: FitBoundsOptions): MapResult<MapCamera> {
+    if(this.disposed)return this.unavailable();
     const frame = this.frame();
     if (!frame) return this.unavailable();
     const result = fitMapBounds(frame,bounds,options);
@@ -1914,6 +1930,7 @@ export class NativeMap {
   }
 
   enter() {
+    if(this.disposed)return;
     const current = this.level(), selected = this.selection();
     if (selected?.kind !== 'region') return;
     const id = selected.id;
@@ -1932,6 +1949,7 @@ export class NativeMap {
   }
 
   back() {
+    if(this.disposed)return;
     if (this.levels().length === 1) return;
     this.stop();
     this.levels.update(stack => stack.slice(0, -1));
@@ -1939,6 +1957,7 @@ export class NativeMap {
   }
 
   reset() {
+    if(this.disposed)return;
     this.stop();
     this.pendingRoll.set(undefined);
     this.update({...home(this.source()), selected: undefined,center:undefined});
@@ -1953,6 +1972,7 @@ export class NativeMap {
   }
 
   rotate(delta: number) {
+    if(this.disposed)return;
     this.stop();
     if (!this.source().raster && Number.isFinite(delta) && this.source().map.coordinateSpace === 'geographic') {
       this.update({roll: (this.roll() + delta) % 360});
@@ -1960,6 +1980,7 @@ export class NativeMap {
   }
 
   private stop() {
+    this.cameraGeneration++;
     this.dragCenter.set(undefined);
     if (this.animation !== undefined) cancelAnimationFrame(this.animation);
     this.animation = undefined;
@@ -1972,6 +1993,7 @@ export class NativeMap {
   }
 
   private moveCamera(from: MapCamera, to: MapCamera, origin?: MapFrame, done?:()=>void, link=true) {
+    if(this.disposed)return;
     this.stop();
     if (to.zoom === from.zoom && to.panX === from.panX && to.panY === from.panY) return done?.();
     const requested=this.source().navigation?.transitionDuration;
@@ -1983,12 +2005,16 @@ export class NativeMap {
     }
     const start = performance.now(), source = this.source();
     this.animationScale.set(from.zoom);
+    const generation=this.cameraGeneration;
     const tick = () => {
+      if(generation!==this.cameraGeneration)return;
       if (source !== this.source()) return this.stop();
       const t = this.accessibility.reduceMotion() ? 1 : Math.min(1, (performance.now() - start) / duration);
       if (origin) this.motion.set(t<1 ? {origin,t} : undefined);
       const mix = (a: number, b: number) => a + (b - a) * t;
       this.update({camera: {zoom: mix(from.zoom, to.zoom), panX: mix(from.panX, to.panX), panY: mix(from.panY, to.panY)}},false,link);
+      // A synchronous listener can replace the camera or destroy the host.
+      if(generation!==this.cameraGeneration)return;
       this.animation = t < 1 ? requestAnimationFrame(tick) : undefined;
       if (t===1) {this.animationScale.set(undefined); done?.();}
     };

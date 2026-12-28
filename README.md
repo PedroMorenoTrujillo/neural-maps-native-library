@@ -526,3 +526,28 @@ Core reserves room for caption backgrounds. If the count would be cropped at a p
 **ES**. Con `colorLegend: {indicator: true, orientation: 'horizontal'}`, una escala continua sitúa el valor activo según el dominio de Core. En vertical el mínimo queda abajo. Sin valor válido desaparece la marca. El SVG estático de la leyenda no guarda ese cursor. Para editar recuadros entrega a `begin` y `move` píxeles absolutos del dibujo medido. El editor convierte al sistema local de la vista. Guarda en el historial solo las propuestas aceptadas de `onCommit`. Descarta la previsualización de `onPreview` al recibir `onCancel`.
 
 **EN**. With `colorLegend: {indicator: true, orientation: 'horizontal'}`, a continuous scale positions the active value using the Core domain. Vertical scales place the minimum at the bottom. The marker disappears for missing values and is omitted from static legend SVG. For inset edits pass absolute measured plot pixels to `begin` and `move`. The editor converts them to local view coordinates. Only record accepted `onCommit` proposals in history. Discard `onPreview` changes on `onCancel`.
+
+### CSV en Angular Native / CSV in Angular Native
+
+**ES**. Desde un componente usa la entrada pública `@neural-maps/native/core`. Reexporta `parseCsv`, `readMapCsv`, `readMapTextTable` y los tipos de Core. En una tabla ya analizada usa `readMapTextTable`. Comprueba los identificadores sin correspondencia antes de aceptar los datos. El delimitador es un carácter y el decimal puede ser punto o coma. Las medidas vacías se conservan como `null` y cero sigue siendo un valor.
+
+**EN**. From a component use `@neural-maps/native/core` for `parseCsv`, `readMapCsv`, `readMapTextTable` and their Core types. Use `readMapTextTable` for an already parsed table. Check unmatched keys before accepting data. The delimiter is one character and the decimal point can be a dot or comma. Blank measurements remain `null` and zero remains a value.
+
+```ts
+import {readMapCsv, type MapCsvOptions, type PreparedMap} from '@neural-maps/native/core';
+
+export function coverage(map: PreparedMap, text: string) {
+  const options: MapCsvOptions = {
+    idColumn: 'country', valueColumn: 'coverage', delimiter: ';', decimalPoint: ',',
+    maxChars: 4096, maxRows: 200,
+  };
+  const result = readMapCsv(map, text, options);
+  if (result.status === 'invalid') throw new Error(result.diagnostic.message);
+  if (result.value.unmatchedKeys.length) throw new Error('Unknown feature ID');
+  return result.value.data;
+}
+```
+
+**ES**. Comprueba `isDestroyed()` en tareas asíncronas. Después de destruir el componente los cambios de cámara y la restauración de estado devuelven un resultado inválido. Una cámara solicitada desde un evento reemplaza la animación anterior.
+
+**EN**. Check `isDestroyed()` in asynchronous code. After teardown, camera commands and state restoration return an invalid result. A new camera requested from an event replaces the previous animation.
