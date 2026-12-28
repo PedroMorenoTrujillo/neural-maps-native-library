@@ -314,18 +314,18 @@ let gradientId=0;
     @if (source().legendPosition!=='top-right') { <ng-container [ngTemplateOutlet]="layerKey"/> }
     @if (frame(); as scene) {
       @if (source().showControls !== false) {
-      <view class="row">
-        <pressable class="control" accessibilityRole="button" testID="map-out" [disabled]="scene.camera.zoom <= scene.cameraLimits[0]"
+      <view class="row" testID="map-navigation">
+        <pressable class="control" accessibilityRole="button" testID="map-out" [style.width]="controlLayout().step" [disabled]="scene.camera.zoom <= scene.cameraLimits[0]"
           [accessibilityState]="{disabled:scene.camera.zoom <= scene.cameraLimits[0]}"
           [accessibilityLabel]="source().navigation?.labels?.zoomOut || (en() ? 'Zoom out' : 'Alejar')" (press)="magnify(1/step())"><text>−</text></pressable>
-        <pressable class="control" accessibilityRole="button" testID="map-in" [disabled]="scene.camera.zoom >= scene.cameraLimits[1]"
+        <pressable class="control" accessibilityRole="button" testID="map-in" [style.width]="controlLayout().step" [disabled]="scene.camera.zoom >= scene.cameraLimits[1]"
           [accessibilityState]="{disabled:scene.camera.zoom >= scene.cameraLimits[1]}"
           [accessibilityLabel]="source().navigation?.labels?.zoomIn || (en() ? 'Zoom in' : 'Ampliar')" (press)="magnify(step())"><text>+</text></pressable>
         @if (scene.coordinateSpace === 'geographic' && scene.baseFeatures.length && !source().raster) {
-          <pressable class="control" accessibilityRole="button" testID="map-rotate"
+          <pressable class="control" accessibilityRole="button" testID="map-rotate" [style.width]="controlLayout().turn"
             (press)="turn()"><text>{{en() ? 'Rotate' : 'Girar'}}</text></pressable>
         }
-        <pressable class="control" accessibilityRole="button" testID="map-reset"
+        <pressable class="control" accessibilityRole="button" testID="map-reset" [style.width]="controlLayout().reset"
           [accessibilityLabel]="source().navigation?.labels?.reset || (en() ? 'Reset' : 'Restablecer')" (press)="reset()"><text>{{en() ? 'Reset' : 'Restablecer'}}</text></pressable>
       </view>
       }
@@ -376,7 +376,8 @@ let gradientId=0;
         <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
         <view class="row">
           @for (tile of layer.points; track tile.id) {
-            <pressable class="key" accessibilityRole="button" [testID]="'map-tile-'+layer.id+'-'+tile.id"
+            <pressable class="key entry" accessibilityRole="button" [style.width]="controlLayout().cell"
+            [testID]="'map-tile-'+layer.id+'-'+tile.id"
               [accessibilityState]="{selected:active('tile',layer.id,tile.id),disabled:!tile.interactive || !selectable('tile',layer.id,tile.id)}"
               [disabled]="!tile.interactive || !selectable('tile',layer.id,tile.id)" (press)="choose({kind:'tile',layerId:layer.id,id:tile.id})">
               <view class="swatch" [style.backgroundColor]="tile.color"/>
@@ -387,20 +388,23 @@ let gradientId=0;
       }
       @for (layer of scene.areaLayers; track layer.id) {
         <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
-        <view class="row">
-          @if (layer.features.length > 12) {
-            <pressable class="control" accessibilityRole="button" [testID]="'areas-prev-'+layer.id"
+        @if (layer.features.length > 12) {
+          <view class="row">
+            <pressable class="control" [style.width]="controlLayout().half" accessibilityRole="button" [testID]="'areas-prev-'+layer.id"
               [disabled]="!areaPages().get(layer.id)" (press)="pageAreas(layer.id,-1,layer.features.length)">
-              <text>{{en()?'Previous areas':'Áreas anteriores'}}</text>
+              <text class="label">{{en()?'Previous areas':'Áreas anteriores'}}</text>
             </pressable>
-            <pressable class="control" accessibilityRole="button" [testID]="'areas-next-'+layer.id"
+            <pressable class="control" [style.width]="controlLayout().half" accessibilityRole="button" [testID]="'areas-next-'+layer.id"
               [disabled]="((areaPages().get(layer.id)??0)+1)*12>=layer.features.length"
               (press)="pageAreas(layer.id,1,layer.features.length)">
-              <text>{{en()?'Next areas':'Más áreas'}}</text>
+              <text class="label">{{en()?'Next areas':'Más áreas'}}</text>
             </pressable>
-          }
+          </view>
+        }
+        <view class="row">
           @for (area of layer.features.slice((areaPages().get(layer.id)??0)*12,((areaPages().get(layer.id)??0)+1)*12); track area.id) {
-            <pressable class="key" accessibilityRole="button" [testID]="'map-area-'+layer.id+'-'+area.id"
+            <pressable class="key entry" accessibilityRole="button" [style.width]="controlLayout().cell"
+            [testID]="'map-area-'+layer.id+'-'+area.id"
               [accessibilityState]="{selected:active('area',layer.id,area.id),disabled:!selectable('area',layer.id,area.id)}"
               [disabled]="!selectable('area',layer.id,area.id)" (press)="choose({kind:'area',layerId:layer.id,id:area.id})">
               <view class="swatch" [style.backgroundColor]="area.color"/>
@@ -413,7 +417,8 @@ let gradientId=0;
         <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
         <view class="row">
           @for (route of layer.routes; track route.id) {
-            <pressable class="key" accessibilityRole="button" [testID]="'map-route-'+layer.id+'-'+route.id"
+            <pressable class="key entry" accessibilityRole="button" [style.width]="controlLayout().cell"
+            [testID]="'map-route-'+layer.id+'-'+route.id"
               [accessibilityState]="{selected:active('route',layer.id,route.id),disabled:!selectable('route',layer.id,route.id)}"
               [accessibilityLabel]="layer.name+' · '+route.name+(route.value!=null ? ' · '+formatData(route.value) : '')"
               [disabled]="!selectable('route',layer.id,route.id)" (press)="choose({kind:'route',layerId:layer.id,id:route.id})">
@@ -454,19 +459,22 @@ let gradientId=0;
       }
       @for (layer of scene.pointLayers; track layer.id) {
         <text class="subtitle">{{layer.name}} · {{layer.visibleCount}} / {{layer.totalCount}}</text>
-        <view class="row">
-          @if (layer.points.length > 24) {
-            <pressable class="control" [testID]="'points-prev-'+layer.id" accessibilityRole="button"
+        @if (layer.points.length > 24) {
+          <view class="row">
+            <pressable class="control" [style.width]="controlLayout().half" [testID]="'points-prev-'+layer.id" accessibilityRole="button"
               [disabled]="!pointPages().get(layer.id)" (press)="pagePoints(layer.id,-1,layer.points.length)">
-              <text>{{en()?'Previous markers':'Marcadores anteriores'}}</text>
+              <text class="label">{{en()?'Previous markers':'Marcadores anteriores'}}</text>
             </pressable>
-            <pressable class="control" [testID]="'points-next-'+layer.id" accessibilityRole="button"
+            <pressable class="control" [style.width]="controlLayout().half" [testID]="'points-next-'+layer.id" accessibilityRole="button"
               [disabled]="((pointPages().get(layer.id)??0)+1)*24>=layer.points.length" (press)="pagePoints(layer.id,1,layer.points.length)">
-              <text>{{en()?'Next markers':'Más marcadores'}}</text>
+              <text class="label">{{en()?'Next markers':'Más marcadores'}}</text>
             </pressable>
-          }
+          </view>
+        }
+        <view class="row">
           @for (point of layer.points.slice((pointPages().get(layer.id)??0)*24,((pointPages().get(layer.id)??0)+1)*24); track point.id) {
-            <pressable class="key" accessibilityRole="button" [testID]="'map-point-'+layer.id+'-'+point.id"
+            <pressable class="key entry" accessibilityRole="button" [style.width]="controlLayout().cell"
+            [testID]="'map-point-'+layer.id+'-'+point.id"
               [accessibilityState]="{selected: active('point',layer.id,point.id),disabled:!selectable('point',layer.id,point.id)}"
               [accessibilityLabel]="layer.name+' · '+(point.count>1 ? groupName(point.count) : point.name)
                 +(point.value!=null ? ' · '+formatData(point.value) : '')+(point.colorValue!=null ? ' · '+formatData(point.colorValue) : '')"
@@ -495,7 +503,8 @@ let gradientId=0;
         }
         <view class="row">
           @for (region of key.rows;track region.id) {
-            <pressable class="key" accessibilityRole="button" [testID]="'map-inset-key-'+key.id+'-'+region.id"
+            <pressable class="key entry" accessibilityRole="button" [style.width]="controlLayout().cell"
+            [testID]="'map-inset-key-'+key.id+'-'+region.id"
               [disabled]="!selectable('region',undefined,region.id)"
               [accessibilityState]="{selected:activeRegion(region.id,key.id),disabled:!selectable('region',undefined,region.id)}"
               [accessibilityLabel]="(key.name===region.name&&!source().formatRegion?(en()?'Inset map':'Recuadro'):key.title)+' · '+regionText(region.id,region.name,region.value,true)"
@@ -510,7 +519,8 @@ let gradientId=0;
         <text class="subtitle" accessibilityRole="header">{{en()?'Available detail':'Detalle disponible'}}</text>
         <view class="row">
           @for (region of linkedRegions(); track region.id) {
-            <pressable class="key" accessibilityRole="button" [testID]="'map-link-'+region.id" [disabled]="!selectable('region',undefined,region.id)"
+            <pressable class="key entry" accessibilityRole="button" [style.width]="controlLayout().cell"
+            [testID]="'map-link-'+region.id" [disabled]="!selectable('region',undefined,region.id)"
               [accessibilityState]="{selected:activeRegion(region.id),disabled:!selectable('region',undefined,region.id)}"
               (press)="select(region.id)">
               <text class="label">{{region.name}}</text>
@@ -519,17 +529,20 @@ let gradientId=0;
         </view>
       }
       @if (pageCount() > 1) {
-        <view class="row">
-          <pressable class="control" accessibilityRole="button" testID="map-prev" [disabled]="page() === 0"
+        <view class="row" testID="map-pagination">
+          <pressable class="control" accessibilityRole="button" testID="map-prev" [style.width]="controlLayout().page" [disabled]="page() === 0" [accessibilityState]="{disabled:page()===0}"
             (press)="movePage(-1)"><text>{{en() ? 'Previous' : 'Anterior'}}</text></pressable>
-          <text class="tick">{{page()+1}} / {{pageCount()}}</text>
-          <pressable class="control" accessibilityRole="button" testID="map-next" [disabled]="page()+1 >= pageCount()"
+          <view class="page-count" [style.width]="controlLayout().count">
+            <text testID="map-page-index" accessibilityLiveRegion="polite">{{page()+1}} / {{pageCount()}}</text>
+          </view>
+          <pressable class="control" accessibilityRole="button" testID="map-next" [style.width]="controlLayout().page" [disabled]="page()+1 >= pageCount()" [accessibilityState]="{disabled:page()+1>=pageCount()}"
             (press)="movePage(1)"><text>{{en() ? 'Next' : 'Siguiente'}}</text></pressable>
         </view>
       }
-      <view class="row">
+      <view class="row" testID="map-regions">
         @for (region of regions(); track region.id) {
-          <pressable class="key" accessibilityRole="button" [testID]="'map-key-'+region.id" [disabled]="!selectable('region',undefined,region.id)"
+          <pressable class="key entry" accessibilityRole="button" [style.width]="controlLayout().cell"
+            [testID]="'map-key-'+region.id" [disabled]="!selectable('region',undefined,region.id)"
             [accessibilityState]="{selected: activeRegion(region.id),disabled:!selectable('region',undefined,region.id)}"
             [accessibilityLabel]="regionText(region.id,region.name,region.value,true)"
             (press)="select(region.id)">
@@ -573,6 +586,8 @@ let gradientId=0;
     .key, .control { flex-direction: row; gap: 8px; align-items: center; justify-content: center;
       min-height: 48px; min-width: 48px; padding: 10px; border-radius: 12px; background-color: #e9eef4; }
     .key { max-width: 100%; background-color: #f2f6f7; }
+    .entry { justify-content: flex-start; }
+    .page-count { align-items: center; justify-content: center; min-height: 48px; }
     .swatch { width: 14px; height: 14px; border-radius: 4px; }
     .tip-box { padding: 12px; border-radius: 8px; }
     .tip-line { flex-direction: row; flex-wrap: wrap; align-items: baseline; }
@@ -1096,6 +1111,22 @@ export class NativeMap {
   protected readonly linkedRegions = computed(() => {
     const children=this.source().children;
     return children?.size ? this.available().filter(region=>children.has(region.id)) : [];
+  });
+  // Match the measured plot, including when a phone is embedded in a wider page.
+  protected readonly controlLayout=computed(()=>{
+    const width=this.size()?.width??0;
+    const columns=width>=680?4:width>=504?3:width>=300?2:1;
+    const cell=Math.floor((width-8*(columns-1))/columns);
+    const half=Math.floor((width-8)/2);
+    const count=Math.min(80,Math.max(58,Math.floor(width/5)));
+    const page=Math.floor((width-count-16)/2);
+    const scene=this.frame();
+    const rotate=scene?.coordinateSpace==='geographic'&&scene.baseFeatures.length&&!this.source().raster;
+    const split=rotate&&width<316;
+    const step=split?half:48;
+    const turn=split?half:Math.floor((width-120)*0.4);
+    const reset=split?half:width-112-(rotate?turn+8:0);
+    return {cell,half,count,page,step,turn,reset};
   });
   protected readonly page = linkedSignal(() => { this.source(); this.hidden(); return 0; });
   protected readonly pageCount = computed(() => Math.ceil(this.available().length / 8));
