@@ -48,6 +48,7 @@ export interface MapInteractionOptions extends MapInteractionRule {
 export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   'colorAxes' | 'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
   description?: string;
+  onRasterTileEvent?:(event:import('./remote.js').RasterTileEvent)=>void;
   onEvent?:(event:import('./state.js').NativeMapEvent)=>void;
   onEventError?:(error:unknown)=>void;
   showControls?: boolean;

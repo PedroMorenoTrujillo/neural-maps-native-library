@@ -112,3 +112,31 @@ test('timeouts abort the transport and permit explicit retry',async()=>{
   assert.ok(pending.every(signal=>signal.aborted));
   s.dispose();
 });
+
+test('transport errors report one visible URL per attempt and never report cancellation',async()=>{
+  const failed=[];
+  let invalid=true;
+  const provider=new TileSession(spec(async()=>invalid?new Response(null,{status:404}):image()),()=>{},url=>failed.push(url));
+  const links=[...new Set(tiles.map(t=>t.url))].sort();
+  try{
+    provider.update(frame);
+    await settled(provider);
+    assert.deepEqual([...failed].sort(),links);
+    provider.update(frame);
+    assert.equal(failed.length,links.length);
+    provider.retry();
+    await settled(provider);
+    assert.deepEqual(failed.slice(links.length).sort(),links);
+    invalid=false;
+    provider.retry();
+    await settled(provider);
+    assert.equal(failed.length,2*links.length);
+    assert.equal(provider.status.failed,0);
+  }finally{provider.dispose();}
+  const late=new TileSession(spec(async()=>{throw Error('offline');}),()=>{},url=>failed.push(url));
+  late.update(frame);
+  late.update();
+  late.dispose();
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(failed.length,2*links.length);
+});

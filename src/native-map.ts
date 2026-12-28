@@ -11,7 +11,7 @@ import {annotationsJson,capturePng,legendSvg,type NativePngCapture} from './expo
 import {NgTemplateOutlet} from '@angular/common';
 import {HostEngine} from '@ng-native/fabric';
 import {exportMapCsv, exportAreasCsv, exportTilesCsv, exportRoutesCsv, exportPointsCsv, type NativeCsvSource} from './csv.js';
-import {TileSession} from './remote.js';
+import {TileSession,type RasterTileEvent} from './remote.js';
 import {insetView,textureImage,rasterTiles,paint,type InsetCamera} from './presentation.js';
 import {mapCaptions,chartAt,dragCoordinate,type PointDrag,type Highlight,type ChartHit,type MapCaption,type RegionChart} from './studio.js';
 import {surfaceImage} from './surface.js';
@@ -80,8 +80,9 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
       @if (frame(); as scene) {
         <view class="drawing" pointerEvents="none" [accessible]="false"
               [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants">
-          @for (tile of tilesXYZ();track tile.key+'-'+tile.worldColumn) {
-            <image class="layer" [testID]="'xyz-'+tile.key" resizeMode="stretch" [src]="tile.uri" (error)="tileSession()?.decodingFailed(tile,tile.uri)"
+          @for (tile of tilesXYZ();track tile.attempt) {
+            <image class="layer" [testID]="'xyz-'+tile.key" resizeMode="stretch" [src]="tile.uri"
+              (load)="settleTile(tile.attempt,'loaded')" (error)="settleTile(tile.attempt,'error')"
               [style]="{left:tile.x,top:tile.y,width:tile.size+.3,height:tile.size+.3,opacity:tile.opacity}"/>
             @if(tile.grid){
               <text class="line-caption" [style]="{left:tile.x+4,top:tile.y+4}">{{tile.key}}</text>
@@ -700,14 +701,48 @@ export class NativeMap {
   private readonly tileRevision=signal(0);
   protected readonly tileSession=computed(()=>{
     const spec=this.source().raster;
-    return spec?.remote?new TileSession(spec,()=>this.tileRevision.update(n=>n+1)):undefined;
+    return spec?.remote?new TileSession(spec,()=>this.tileRevision.update(n=>n+1),url=>{
+      if(this.source().raster!==spec)return;
+      const layer=this.frame()?.rasterLayers.find(l=>l.id===spec.layer.id);
+      for(const tile of layer?.tiles??[])if(tile.url===url)this.reportTile(spec.layer.id,tile,'error');
+    }):undefined;
   });
   protected readonly tileState=computed(()=>{this.tileRevision();return this.tileSession()?.status;});
-  protected readonly tilesXYZ=computed(()=>{
-    this.tileRevision();
-    const frame=this.frame();
-    return frame?rasterTiles(frame,this.tileSession()?.raster??this.source().raster):[];
+  protected readonly tilesXYZ=linkedSignal<
+    {layer:NativeMapData['raster'];tiles:ReturnType<typeof rasterTiles>},
+    Array<ReturnType<typeof rasterTiles>[number]&{attempt:object}>
+  >({
+    source:()=>{
+      this.tileRevision();
+      const frame=this.frame(),layer=this.tileSession()?.raster??this.source().raster;
+      return {layer,tiles:frame?rasterTiles(frame,layer):[]};
+    },
+    computation:({layer,tiles},previous)=>{
+      // Reusing an Image for a different source can deliver a late load to the new tile.
+      const prior=previous?.source.layer===layer?previous?.value:undefined;
+      const byKey=new Map(prior?.map(t=>[t.key+'@'+t.worldColumn,t]));
+      return tiles.map(t=>{
+        const old=byKey.get(t.key+'@'+t.worldColumn);
+        return {...t,attempt:old&&old.uri===t.uri&&old.url===t.url?old.attempt:{}};
+      });
+    }
   });
+  private readonly settledTiles=new WeakSet<object>();
+  protected settleTile(attempt:object,status:RasterTileEvent['status']){
+    if(this.settledTiles.has(attempt))return;
+    const image=this.tilesXYZ().find(t=>t.attempt===attempt);
+    const layerId=this.source().raster?.layer.id;
+    if(!image||!layerId)return;
+    const tile=this.frame()?.rasterLayers.find(l=>l.id===layerId)?.tiles
+      .find(t=>t.key===image.key&&t.worldColumn===image.worldColumn&&t.url===image.url);
+    if(!tile)return;
+    this.settledTiles.add(attempt);
+    if(status==='error')this.tileSession()?.decodingFailed(tile,image.uri);
+    this.reportTile(layerId,tile,status);
+  }
+  private reportTile(layerId:string,tile:RasterTileEvent['tile'],status:RasterTileEvent['status']){
+    this.notify({type:'rasterTile',event:Object.freeze({layerId,tile,status})});
+  }
   // A sibling recognizer prevents the parent from also consuming an inset drag.
   // Keep the same recognizer until the pinch ends, even as the scale crosses 1.
   private readonly insetLocks=signal(new Map<string,boolean>());
@@ -1225,6 +1260,9 @@ export class NativeMap {
       if(failure)untracked(()=>this.eventError.emit(failure));
     });
     this.events.subscribe(event=>untracked(()=>this.source().onEvent?.(event)));
+    this.events.subscribe(event=>{
+      if(event.type==='rasterTile')untracked(()=>this.source().onRasterTileEvent?.(event.event));
+    },{types:['rasterTile']});
     let loaded=false;
     let lastModel:NativeMapData|undefined;
     effect(()=>{

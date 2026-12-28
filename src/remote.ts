@@ -11,6 +11,12 @@ export interface RasterAccess {
   /** Optional platform transport. The default uses anonymous fetch. */
   transport?:(url:string,options:RequestInit)=>Promise<Response>;
 }
+/** Settlement of a visible XYZ tile. The tile contains Core metadata only. */
+export interface RasterTileEvent {
+  readonly layerId:string;
+  readonly tile:RasterTile;
+  readonly status:'loaded'|'error';
+}
 export interface RasterStatus {pending:number;failed:number;loaded:number}
 const maxBytes=1024*1024;
 const maxCache=16*1024*1024;
@@ -83,7 +89,7 @@ export class TileSession {
   private failures=new Set<string>();
   private disposed=false;
   readonly raster:LocalRaster;
-  constructor(private spec:LocalRaster,private notify:()=>void) {
+  constructor(private spec:LocalRaster,private notify:()=>void,private requestError?:(url:string)=>void) {
     if(!spec.remote)throw Error('Missing raster access');
     this.raster={...spec,resolve:(tile:RasterTile)=>this.cache.get(tile.url)?.uri};
   }
@@ -125,11 +131,18 @@ export class TileSession {
     for(const c of this.active.values())c.abort();
     this.active.clear();this.cache.clear();this.wanted.clear();this.failures.clear();
   }
+  private failed(key:string){
+    this.failures.add(key);
+    // Let update/pump finish before a subscriber can request a retry or replace the layer.
+    if(this.requestError)queueMicrotask(()=>{
+      if(!this.disposed&&this.wanted.has(key)&&this.failures.has(key))this.requestError?.(key);
+    });
+  }
   private pump(){
     for(const key of this.wanted){
       if(this.active.size>=4)return;
       if(this.active.has(key)||this.cache.has(key)||this.failures.has(key))continue;
-      if(this.cache.size>=64&&[...this.cache.keys()].every(k=>this.wanted.has(k))){this.failures.add(key);continue;}
+      if(this.cache.size>=64&&[...this.cache.keys()].every(k=>this.wanted.has(k))){this.failed(key);continue;}
       const controller=new AbortController();
       this.active.set(key,controller);
       void this.request(key,controller);
@@ -153,7 +166,7 @@ export class TileSession {
       }
       if(used>maxCache||this.cache.size>=64)throw Error('Tile budget');
       this.cache.set(key,entry);
-    }catch{if(current())this.failures.add(key);}
+    }catch{if(current())this.failed(key);}
     finally{
       clearTimeout(timer);
       if(current()){this.active.delete(key);this.pump();this.notify();}

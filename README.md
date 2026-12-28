@@ -387,3 +387,21 @@ const options = {
 **ES**. Con `showInsetLegend: true`, cada recuadro con regiones muestra una lista accesible con nombre, color y valor. Se usa el color planificado por Core. La escala es la misma que en la vista principal. Cada lista pagina de ocho en ocho. Pulsar una fila selecciona la región dentro de su recuadro y entrega su `viewId`. Se respetan las clases ocultas, las reglas de selección y el formato de región. La lista se oculta con `showLegend: false` o `trackRegions: false`. Es un control de la interfaz y no forma parte del SVG exportado.
 
 **EN**. Set `showInsetLegend: true` to show an accessible list of names, colors and values for each inset with regions. Each list uses Core’s planned colors on the map’s scale, with independent pages of eight entries. Pressing a row selects the region in that inset and reports its `viewId`. Hidden classes, selection rules and region formatting apply. Either `showLegend: false` or `trackRegions: false` hides the lists. These controls are outside the exported SVG.
+
+### Eventos XYZ / XYZ tile events
+
+**ES**. `onRasterTileEvent` informa del resultado de cada intento visible. El estado `loaded` llega desde el componente Image nativo después de cargar la imagen. Un fallo de transporte, validación o decodificación emite `error`. Reintentar una tesela inicia otro intento. Un cambio de cámara que cancela una descarga no genera un fallo. La tesela de Core conserva sus coordenadas y URL, sin adjuntar los bytes de imagen. Evita registrar URLs completas.
+
+**EN**. `onRasterTileEvent` reports each visible attempt. The native Image load event confirms `loaded`. Transport, validation or decoding failures report `error`. A retry starts a new attempt. Cancelling an obsolete request during a camera change does not report a failure. The original Core tile contains its coordinates and URL, without image bytes. Avoid logging full URLs.
+
+```ts
+import type { RasterTileEvent } from '@neural-maps/native';
+
+function onRasterTileEvent({ layerId, tile, status }: RasterTileEvent) {
+  console.info(layerId, tile.z, tile.column, tile.row, status);
+}
+```
+
+**ES**. Añade la función al objeto de datos del mapa o usa `map.subscribe` con el filtro `{ types: ['rasterTile'] }`. El evento de la suscripción incluye el resultado en `event.event`. La capa local debe resolver una imagen PNG válida para que se monte Image. Si no produce una imagen no hay intento de decodificación.
+
+**EN**. Add the function to the map data object or filter `map.subscribe` with `{ types: ['rasterTile'] }`. The subscription exposes the result as `event.event`. A local resolver must supply a valid PNG for Image to mount. No image means no decode attempt.

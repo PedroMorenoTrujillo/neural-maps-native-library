@@ -47,6 +47,7 @@ export type NativeMapEventDetail =
   | {type:'selection';item?:NativeMapSelection;applied:boolean}
   | {type:'visibility';hiddenLayers:readonly string[]}
   | {type:'colorClass';change:ClassVisibility;applied:boolean}
+  | {type:'rasterTile';event:import('./remote.js').RasterTileEvent}
   | {type:'legendPage';change:import('./legends.js').ColorLegendPage}
   | {type:'pointer';action:'move'|'activate'|'leave';item?:NativeMapSelection;viewId:string;pixel?:XY;pointerType:'touch'|'hover';coordinate?:Position;sourceCoordinate?:Position;projected?:Position};
 export type NativeMapEvent = Readonly<NativeMapEventDetail & {sequence:number;frame:MapFrame}>;
