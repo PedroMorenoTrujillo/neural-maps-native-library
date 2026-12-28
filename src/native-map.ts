@@ -1,6 +1,6 @@
 import {editorFor} from './annotation-editor.js';
 import {getMapAnnotations,readAnnotationsJson,type PlannedAnnotation,type PreparedAnnotationLayer} from './annotations.js';
-import {shapes,shapeDrawing,shapeSvg} from './annotation-drawing.js';
+import {shapes,shapeDrawing} from './annotation-drawing.js';
 import {tipAnchor,tipPlacement} from './tooltip-placement.js';
 import {formatTooltipBlock,sharedTooltip,tooltipStyle} from './tooltip.js';
 import {draggedCenter} from './globe.js';
@@ -10,7 +10,7 @@ import {annotations,insetSvg,resolveReference,type NativeItemReference} from './
 import {constrainPan,doubleTapView,zoomFactor,limitClusterZoom} from './navigation.js';
 import {getMapFeature,getMapView,insetForCoordinate,pixelToProjected,pixelToSourceCoordinate,mapInsetAt,withInsetCamera,type XY} from '@neural-maps/core';
 import {ExportRegistry} from './export-layers.js';
-import {bubblePanels,colorPanels,panelById,legendMembers,type ColorLegendPage,type ColorLegendPanel,type ColorLegendRow} from './legends.js';
+import {gradientBar,bubblePanels,colorPanels,panelById,legendMembers,type ColorLegendPage,type ColorLegendPanel,type ColorLegendRow} from './legends.js';
 import {annotationsJson,capturePng,legendSvg,type NativePngCapture} from './exports.js';
 import {NgTemplateOutlet} from '@angular/common';
 import {HostEngine} from '@ng-native/fabric';
@@ -35,6 +35,8 @@ import {
 } from './scene.js';
 
 import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type NativeMapSnapshot, type ClassVisibility} from './state.js';
+
+let gradientId=0;
 
 @Component({
   selector: 'neu-native-map',
@@ -80,10 +82,16 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
     </ng-template>
     @if (source().legendPosition==='top-right') { <ng-container [ngTemplateOutlet]="layerKey"/> }
     <ng-template #colors>
-      @for(panel of panels();track panel.id) {
+      @for(panel of panels();track panel.id;let i=$index) {
         <view [style]="panel.placement">
         @if (panel.title && (panel.pageCount>1 || panel.context.kind!=='map' || panel.title!==source().title)) {
           <text class="subtitle" accessibilityRole="header">{{panel.title}}</text>
+        }
+        @if (gradientBars()[i]; as bar) {
+          <view [testID]="'map-gradient-'+panel.key" [style.width]="bar.width" [style.height]="bar.height"
+            [accessible]="false" pointerEvents="none">
+            <ng-icon class="drawing" [svg]="bar.svg"/>
+          </view>
         }
         <view class="row" [testID]="panel.testId" [style]="panel.boxStyle" [style.flexDirection]="panel.vertical?'column':'row'">
           @if (colorValue(); as current) {
@@ -819,7 +827,7 @@ export class NativeMap {
   private readonly insetLocks=signal(new Map<string,boolean>());
   private readonly touchEnabled = computed(() => this.source().touchInteraction !== 'page');
   private readonly insetModes=computed(()=>this.frame()?.insets.map(i=>({
-    id:i.id,pan:this.insetLocks().get(i.id)??(i.frame.camera.zoom>1 || this.source().touchInteraction==='map' ||
+    id:i.id,pan:this.insetLocks().get(i.id)??(this.shapeEditing() || i.frame.camera.zoom>1 || this.source().touchInteraction==='map' ||
       (i.shape!=='rectangle' && this.camera().zoom>1)),
   }))??[],{equal:(a,b)=>a.length===b.length && a.every((v,i)=>v.id===b[i].id&&v.pan===b[i].pan)});
   private readonly insetGestures=computed(()=>new Map(
@@ -828,7 +836,7 @@ export class NativeMap {
   private createInsetGesture(id:string,canPan:boolean){
     // Worklets capture bindings separately. Share a single gesture session by reference.
     type Target=ReturnType<typeof gestureView>;
-    const state:{pinch?:Target;pan?:Target;down?:XY;multi:boolean}={multi:false};
+    const state:{pinch?:Target;pan?:Target;down?:XY;multi:boolean;editing?:boolean}={multi:false};
     const owner=(p?:XY)=>{const root=this.frame();return root&&gestureView(root,id,p);};
     const stop=(view:string)=>view==='main'?this.stop():this.cancelInset(view);
     const apply=(view:string,camera:MapCamera)=>view==='main'?this.update({camera}):this.setInsetCamera(view,camera);
@@ -858,31 +866,53 @@ export class NativeMap {
           const frame=map.frame(),point=screen(e);
           if(ok && point && frame)map.choose(targetAt(frame,point,undefined,map.decorations()),true,point);
         })),
-      Gesture.Pan().withTestId('inset-pan-'+id).enabled(canPan && this.touchEnabled()).maxPointers(1).minDistance(8).runOnJS(true)
-        .onBegin(e=>{state.down={x:e.x,y:e.y};})
+      (this.shapeEditing()?Gesture.Pan().activateAfterLongPress(260).minDistance(4):Gesture.Pan().minDistance(8))
+        .withTestId('inset-pan-'+id).enabled(canPan && this.touchEnabled()).maxPointers(1).runOnJS(true)
+        .onBegin(e=>{
+          state.down={x:e.x,y:e.y};
+          const start=screen(e);
+          if(start&&map.shapeEditing()&&!state.pinch){
+            map.editor()?.begin(start);
+            state.editing=map.editor()?.isDragging();
+          }
+        })
         .onStart(e=>{
           const target=owner(state.down??e);
           state.down=undefined;
           state.pan=undefined;
-          if(!target||state.pinch||!map.touchEnabled())return;
+          if(state.editing||!target||state.pinch||!map.touchEnabled())return;
           if(target.frame.camera.zoom<=1&&map.source().touchInteraction!=='map')return;
           stop(target.id);
           state.pan=target;
         })
         .onUpdate(e=>{
+          if(state.editing){
+            const point=screen(e);
+            if(e.numberOfPointers!==1)map.editor()?.cancel('multitouch');
+            else if(point)map.editor()?.move(point);
+            return;
+          }
           const target=state.pan;
           if(!target || e.numberOfPointers!==1 || ![e.translationX,e.translationY].every(Number.isFinite))return;
           const delta=target.delta({x:e.translationX,y:e.translationY});
           const camera=target.frame.camera;
           apply(target.id,constrainPan(target.frame,{...camera,panX:camera.panX+delta.x,
             panY:camera.panY+delta.y},map.source().navigation));
-        }).onFinalize((_,ok)=>{
+        }).onFinalize((e,ok)=>{
+          if(state.editing){
+            state.editing=false;
+            const point=ok&&e.numberOfPointers<=1&&screen(e);
+            if(point)map.editor()?.move(point,true);
+            else map.editor()?.cancel();
+          }
           if(!ok && state.pan)apply(state.pan.id,state.pan.frame.camera);
           state.pan=undefined;
           state.down=undefined;
         }),
       Gesture.Pinch().withTestId('inset-pinch-'+id).enabled(this.touchEnabled()).runOnJS(true)
         .onStart(e=>{
+          if(state.editing)map.editor()?.cancel('multitouch');
+          state.editing=false;
           state.pan=undefined;
           state.multi=true;
           const target=owner(e&&{x:e.focalX,y:e.focalY});
@@ -914,7 +944,7 @@ export class NativeMap {
         height:style.height*scale,fontSize:style.fontSize*scale,lineHeight:style.lineHeight*scale}};
     })),
     svg:insetSvg(i,this.preview(),this.liveDecorations(),this.shapeRows().filter(row=>row.item.viewId===i.id)
-      .map(row=>shapeSvg(row.item,false,this.activeShape(row.item))).join('')),
+      .map(row=>row.body).join('')),
   }))??[]);
   // Resizing Android's SVG bitmap at every animation tick replays every path.
   // Keep the vector viewport fixed until the gesture settles. The parent still
@@ -1266,6 +1296,12 @@ export class NativeMap {
       }catch(error){untracked(()=>this.eventError.emit(error));}
     }
     return undefined;
+  });
+  private readonly gradientKeys=computed(()=>this.panels().map(()=>++gradientId));
+  protected readonly gradientBars=computed(()=>{
+    const value=this.colorValue(),width=this.size()?.width??0;
+    return this.panels().map((panel,index)=>gradientBar(panel,width,this.gradientKeys()[index]!,
+      value?.panel===panel.id?value.offset:undefined));
   });
   protected pageLabel(panel:ColorLegendPage) {
     return (this.en()?'Page ':'Página ')+(panel.page+1)+(this.en()?' of ':' de ')+panel.pageCount;

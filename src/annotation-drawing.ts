@@ -1,5 +1,6 @@
 import type {MapFrame,XY} from '@neural-maps/core';
 import {getMapAnnotations,type PlannedAnnotation,type PreparedAnnotationLayer} from './annotations.js';
+import {insetPoint} from './insets.js';
 import {annotationHandlePosition} from './annotation-edit.js';
 
 export function shapes(frame:MapFrame,layers?:readonly PreparedAnnotationLayer[]) {
@@ -83,11 +84,13 @@ export function shapeDrawing(frame:MapFrame,item:PlannedAnnotation,selected:bool
   const view=frame.insets.find(i=>i.id===item.viewId);
   const {width,height}=view?.frame??frame;
   const {source:s}=item;
-  const controls=editing&&!view?[annotationHandlePosition(frame,item,{kind:'annotation'}),
-    ...(item.anchors.length>1?vertices(item,frame):[])]:[];
+  const center=editing?annotationHandlePosition(frame,item,{kind:'annotation'}):undefined;
+  const local=view&&center?insetPoint(view,{x:center.x-view.bounds.left,y:center.y-view.bounds.top}):center;
+  const controls=editing?[local,...(item.anchors.length>1?vertices(item,frame):[])]:[];
   const handles=controls.map(p=>p?`<path d="${disk(p.x,p.y,5)}" fill="#ffffff" stroke="#164567" stroke-width="2"/>`:'').join('');
-  return {key:JSON.stringify([item.layerId,item.id]),item,
-    svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">${shapeSvg(item,false,selected)}${handles}</svg>`,
+  const body=shapeSvg(item,false,selected)+handles;
+  return {key:JSON.stringify([item.layerId,item.id]),item,body,
+    svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">${body}</svg>`,
     texts:item.texts.map(t=>({text:t.text,style:{left:t.x,top:t.y-s.fontSize,
       width:Math.max(1,item.rectangle!.width-s.padding*2+2),height:s.fontSize*1.25,
       fontSize:s.fontSize,lineHeight:s.fontSize*1.25,color:s.color,opacity:s.style.opacity,

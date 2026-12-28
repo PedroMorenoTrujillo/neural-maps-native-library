@@ -58,7 +58,8 @@ export interface ColorLegendPanel extends ColorLegendPage, ReturnType<typeof leg
   readonly mode:NonNullable<ColorLegendRule['classToggle']>;
   readonly hidden:readonly number[];
   readonly rows:readonly ColorLegendRow[];
-  readonly indicator?:(item:NativeMapSelection)=>{text:string;color:string;index?:number}|undefined;
+  readonly stops?:readonly {offset:number;color:string}[];
+  readonly indicator?:(item:NativeMapSelection)=>{text:string;color:string;index?:number;offset?:number}|undefined;
 }
 
 type Source={context:ColorLegendContext;scale?:ColorScale;domain?:readonly [number,number];missing?:boolean};
@@ -160,13 +161,39 @@ export function colorPanels(frame:MapFrame,data:NativeMapData,hidden:readonly nu
       if(sample.status!=='ok'||sample.value.availability!=='value')return;
       const {classIndex:index,color}=sample.value;
       if(index!==undefined&&!rows.some(row=>row.index===index&&!row.hidden))return;
-      return {color,index,text:label??number(value)};
+      return {color,index,text:label??number(value),
+        ...(sample.value.offset===undefined?{}:{offset:sample.value.offset})};
     }:undefined;
-    panels.push({id,...layout,indicator,context:Object.freeze(context),page,pageCount,classCount,hidden:excluded,
+    panels.push({id,...layout,indicator,
+      stops:indicator&&description.domain&&description.kind==='gradient'?description.stops:undefined,
+      context:Object.freeze(context),page,pageCount,classCount,hidden:excluded,
       testId,key:axis?'axis-'+axis.id:layerId?kind+'-'+layerId:'regions',vertical:rule.orientation==='vertical',
       title:rule.title??context.name,mode:rule.classToggle??(kind==='map'?'automatic':'disabled'),rows});
   }
   return panels;
+}
+
+/** Offsets and stop colours are resolved by Core, including non-linear scales. */
+export function gradientBar(panel:ColorLegendPanel,available:number,id:number,offset?:number){
+  if(!panel.stops?.length)return;
+  const vertical=panel.vertical;
+  const length=vertical?128:Math.floor(Math.min(available,panel.placement?.width??260,260));
+  if(!Number.isFinite(length)||length<40)return;
+  const width=vertical?24:length,height=vertical?length:24;
+  const axis=vertical?'x1="0%" y1="100%" x2="0%" y2="0%"':'x1="0%" y1="0%" x2="100%" y2="0%"';
+  const stops=panel.stops.map(s=>'<stop offset="'+s.offset+'" stop-color="'+paint(s.color,'#000000')+'"/>').join('');
+  const key='scale'+id;
+  const visible=offset!==undefined&&Number.isFinite(offset);
+  const position=visible?6+(vertical?1-offset:offset)*(length-12):undefined;
+  const cursor=position===undefined?'':vertical
+    ?'M2,'+position+'h19 M1,'+(position-4)+'l5,4 -5,4Z'
+    :'M'+position+',2v19 M'+(position-4)+',1l4,5 4,-5Z';
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'">'+
+    '<defs><linearGradient id="'+key+'" '+axis+'>'+stops+'</linearGradient></defs>'+
+    '<rect x="6" y="6" width="'+(width-12)+'" height="'+(height-12)+'" fill="url(#'+key+')"/>'+
+    (cursor?'<path d="'+cursor+'" stroke="#ffffff" stroke-width="4" fill="none"/>'+
+      '<path d="'+cursor+'" stroke="#16344a" stroke-width="1.5" fill="#16344a"/>':'')+'</svg>';
+  return {svg,width,height,position};
 }
 
 function legendLayout(rules:LegendAppearance) {

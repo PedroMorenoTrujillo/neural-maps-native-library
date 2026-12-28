@@ -868,3 +868,32 @@ test('caption planning reserves the native background before choosing a fallback
   assert.equal(placed.length,2);
   assert.ok(Math.abs(placed[0].y-placed[1].y)>16);
 });
+
+import {prepareAnnotationLayer as prepareInsetNotes,getMapAnnotations as insetNotes} from '../dist/annotations.js';
+import {annotationHandlePosition,proposeAnnotationEdit} from '../dist/annotation-edit.js';
+import {shapeDrawing as insetDrawing} from '../dist/annotation-drawing.js';
+test('inset drag uses plot pixels for anchor offsets and local pixels for shape offsets and handles',()=>{
+  for(const [w,h] of [[160,140],[700,320]]){
+    const frame=ok(layout({...data,insets:[insetSpec]},w,h,0)),view=frame.insets[0],b=view.bounds;
+    const k=(b.right-b.left)/view.frame.width;
+    const anchor=(x,y)=>({type:'pixel',viewId:'small',x:view.frame.width/2+x,y:view.frame.height/2+y});
+    const layer=ok(prepareInsetNotes([
+      {kind:'circle',id:'pin',anchor:anchor(0,0),radius:8,style:{fill:'#164567'}},
+      {kind:'polyline',id:'line',anchors:[anchor(-9,0),anchor(9,0)],style:{stroke:'#164567'}},
+    ],{id:'survey'}));
+    const board={getData:()=>data.map,getFrame:()=>frame,getAnnotationLayers:()=>[layer]};
+    const [pin,line]=ok(insetNotes(frame,{annotationLayers:[layer]})).items;
+    const full={kind:'annotation'},vertex={kind:'anchor',index:0};
+    for(const [item,target] of [[pin,full],[line,vertex]]){
+      const start=annotationHandlePosition(frame,item,target);
+      const moved=ok(proposeAnnotationEdit(board,item,target,{x:4,y:3}));
+      const end=annotationHandlePosition(frame,moved.preview,target);
+      assert.equal(moved.proposal.viewId,'small');
+      assert.ok(Math.abs(end.x-start.x-4)<1e-7&&Math.abs(end.y-start.y-3)<1e-7);
+      if(item===pin)assert.ok(Math.abs(moved.proposal.annotation.offset.x-4/k)<1e-7);
+      else assert.ok(Math.abs(moved.proposal.annotation.anchors[0].offset.x-4)<1e-7);
+      assert.match(insetDrawing(frame,moved.preview,true,true).body,/stroke="#164567" stroke-width="2"/);
+      assert.equal(proposeAnnotationEdit(board,item,target,{x:-500,y:-500}).diagnostic.code,'ANNOTATION_EDIT_OUTSIDE_VIEW');
+    }
+  }
+});

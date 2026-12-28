@@ -279,3 +279,29 @@ test('roll rotates orthographic frame and drag axes, updates retain only unchang
   assert.equal(changed.center,undefined);
   assert.deepEqual(changed.camera,{zoom:2,panX:0,panY:0});
 });
+
+import {gradientBar} from '../dist/legends.js';
+import {createColorScaleSampler} from '@neural-maps/core';
+test('selected gradient marker uses Core offsets, reversed scales, vertical direction and clipped domains',()=>{
+  const base={kind:'region',id:'0',name:'Center',path:[]};
+  for(const reversed of [false,true])for(const orientation of ['horizontal','vertical']){
+    const scale={domain:[0,100],stops:[{offset:0,color:'#66aabb'},{offset:.35,color:'#123456'},{offset:1,color:'#77ffee'}],reversed};
+    const sampler=createColorScaleSampler(scale,scale.domain).value;
+    const panel=panels({...data,scale,colorLegend:{indicator:true,orientation,width:180}})[0];
+    assert.equal(panel.indicator({...base,value:null}),undefined);
+    assert.equal(gradientBar(panel,260,5).position,undefined);
+    assert.equal(gradientBar(panel,260,5).svg.includes('<path'),false);
+    for(const value of [-5,0,20,50,100,150]){
+      const current=panel.indicator({...base,value}),sample=sampler.sample(value).value;
+      assert.equal(current.offset,sample.offset);
+      assert.equal(current.color,sample.color);
+      const bar=gradientBar(panel,260,5,current.offset);
+      assert.equal(bar.position,orientation==='vertical'?6+(1-sample.offset)*116:6+sample.offset*168);
+      assert.match(bar.svg,/url\(#scale5\)/);
+      assert.match(bar.svg,/<path/);
+    }
+    assert.equal(gradientBar(panel,120,7).width,orientation==='vertical'?24:120);
+  }
+  assert.equal(gradientBar(panels({...model,colorLegend:{indicator:true}})[0],250,7),undefined);
+  assert.equal(gradientBar(panels(data)[0],250,7),undefined);
+});

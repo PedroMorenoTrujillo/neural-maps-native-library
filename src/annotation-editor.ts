@@ -1,5 +1,6 @@
 // Native gesture adapter for @neural-maps/web's MIT proposal and editor contracts.
 import {signal} from '@angular/core';
+import {gestureViewAt} from './insets.js';
 import type {MapFrame,MapResult,XY} from '@neural-maps/core';
 import type {NativeMap} from './native-map.js';
 import type {PlannedAnnotation} from './annotations.js';
@@ -63,7 +64,9 @@ export class EditorSession implements MapAnnotationEditor {
     this.cancel();
     if(!Number.isFinite(start.x)||!Number.isFinite(start.y))return;
     const item=this.find(this.selected()),frame=this.map.getFrame();
-    if(!frame||!item||!this.touchEnabled()||item.viewId!=='main')return;
+    if(!frame||!item||!this.touchEnabled())return;
+    const view=gestureViewAt(frame,start);
+    if(view.id!==item.viewId)return;
     let target:AnnotationEditTarget={kind:'annotation'};
     const center=annotationHandlePosition(frame,item,target)!;
     let closest=Math.hypot(center.x-start.x,center.y-start.y);
@@ -74,7 +77,7 @@ export class EditorSession implements MapAnnotationEditor {
       if(distance<closest){target=candidate;closest=distance;}
     });
     if(closest>14){
-      if(!containsShape(frame,item,start))return;
+      if(!containsShape(frame,item,view.anchor(start)))return;
       target={kind:'annotation'};
     }
     this.drag={frame,item,target,start:{x:start.x,y:start.y}};
