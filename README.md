@@ -1,18 +1,28 @@
 # Neural Maps Native
 
-Angular Native · MIT · development preview
+Angular Native · MIT
+
+## Instalación · Installation
+
+```bash
+npm install @neural-maps/native
+```
+
+**ES**. En una aplicación Angular Native, npm instala Core automáticamente con Native. Importa `NativeMap` de `@neural-maps/native` y `prepareMap` de `@neural-maps/native/core`. Solo declara `@neural-maps/core` como dependencia directa si tu aplicación importa su API independiente.
+
+**EN**. In an Angular Native app, npm installs Core automatically with Native. Import `NativeMap` from `@neural-maps/native` and `prepareMap` from `@neural-maps/native/core`. Only declare `@neural-maps/core` as a direct dependency if your app imports its standalone API.
 
 ## Importaciones en componentes · Component imports
 
-**ES**. En un archivo con `@Component`, importa las funciones de preparación de `@neural-maps/native/core`. Metro puede resolver los componentes transformados con la condición `require`. Esta entrada expone las mismas funciones ESM de Core 1.0.1 mediante una condición `default`. El código ESM independiente puede seguir importando de `@neural-maps/core`.
+**ES**. En un archivo con `@Component`, importa las funciones de preparación de `@neural-maps/native/core`. Metro puede resolver los componentes transformados con la condición `require`. Esta entrada expone las mismas funciones ESM de Core 1.0.1 mediante una condición `default`.
 
-**EN**. In a file containing `@Component`, import preparation functions from `@neural-maps/native/core`. Metro may resolve transformed components under the `require` condition. This entry exposes the same Core 1.0.1 ESM functions through a `default` condition. Standalone ESM modules can still import from `@neural-maps/core`.
+**EN**. In a file containing `@Component`, import preparation functions from `@neural-maps/native/core`. Metro may resolve transformed components under the `require` condition. This entry exposes the same Core 1.0.1 ESM functions through a `default` condition.
 
 ## Español
 
 Mapas de polígonos, puntos y burbujas para Angular Native 0.34.1, Expo 58.1.2 y React Native 0.88.2. Usa la proyección, cámara y selección geométrica de @neural-maps/core 1.0.1. NgIcon dibuja trazados SVG nativos. No hay WebView.
 
-1. Con Node 22.22.3 ejecuta `npm ci`, `npm test` y `npm pack`. Instala el tarball en una aplicación Angular Native con las dependencias pares indicadas en package.json.
+1. Para probar una compilación local con Node 22.22.3, ejecuta `npm ci`, `npm test` y `npm pack`. Instala el tarball en una aplicación Angular Native con las dependencias pares indicadas en package.json.
 2. En la aplicación configura Metro con withAngularNative y envuelve el contenido en GestureRoot. Importa NativeMap en el componente anfitrión.
 3. Prepara los polígonos GeoJSON o TopoJSON con prepareMap de Core y metadatos de procedencia. Comprueba el estado antes de usar el resultado. Proporciona un objeto NativeMapData estable. Al sustituirlo se reinicia la navegación.
 
@@ -26,7 +36,7 @@ exportSvg() devuelve el SVG de las geometrías visibles, sin controles ni leyend
 
 Polygon, marker and bubble maps target Angular Native 0.34.1, Expo 58.1.2 and React Native 0.88.2. Core 1.0.1 supplies projection, camera and hit testing. NgIcon renders native SVG paths without a WebView.
 
-Run `npm ci`, `npm test` and `npm pack` on Node 22.22.3. Install the tarball and its peer dependencies in an Angular Native app. Configure withAngularNative in Metro, wrap the screen in GestureRoot and import NativeMap. Use Core's prepareMap with licensed polygon data and source metadata. Check the result before passing its value to the component.
+To test a local build, run `npm ci`, `npm test` and `npm pack` on Node 22.22.3. Install the tarball and its peer dependencies in an Angular Native app. Configure withAngularNative in Metro, wrap the screen in GestureRoot and import NativeMap. Use Core's prepareMap with licensed polygon data and source metadata. Check the result before passing its value to the component.
 
 `<neu-native-map #map [data]="atlas" locale="en" (selected)="inspect($event)" />`
 
