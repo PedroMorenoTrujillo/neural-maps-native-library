@@ -207,7 +207,7 @@ let gradientId=0;
                   <image class="layer" testID="map-surface" [src]="tile.uri" resizeMode="stretch"
                     [style]="{left:0,top:0,width:scene.width,height:scene.height,opacity:tile.opacity}"/>
                 }
-                @if (plane.svg) { <ng-icon class="drawing" [svg]="plane.svg"/> }
+                @if (plane.svg) { <ng-icon class="drawing layer" [svg]="plane.svg"/> }
                 @if (plane.texture;as pattern){
                   <image class="layer" testID="map-pattern" [src]="pattern.uri" resizeMode="stretch"
                     [style]="{left:0,top:0,width:scene.width,height:scene.height,opacity:pattern.opacity}"/>
@@ -236,7 +236,7 @@ let gradientId=0;
               </view>
             }
           } @else {
-          @if (overlay(); as drawing) { <ng-icon class="drawing" [svg]="drawing"/> }
+          @if (overlay(); as drawing) { <ng-icon class="drawing layer" [svg]="drawing"/> }
           @for (item of images(); track item.key) {
             <image class="layer" [testID]="'map-image-'+item.id" [src]="item.uri" resizeMode="stretch"
               [style]="{left:item.x-item.width/2,top:item.y-item.height/2,width:item.width,height:item.height,
@@ -264,7 +264,7 @@ let gradientId=0;
           }
           }
           @for (row of mainShapes();track row.key) {
-            <ng-icon class="drawing" [svg]="row.svg"/>
+            <ng-icon class="drawing layer" [svg]="row.svg"/>
             @for (line of row.texts;track $index) {
               <text class="layer" [style]="line.style" [numberOfLines]="1" [allowFontScaling]="false">{{line.text}}</text>
             }
