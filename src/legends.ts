@@ -1,5 +1,5 @@
 import {paint} from './presentation.js';
-import {createColorScaleSampler,getAreaLayerCategories,getAreaLayerCategoryIndex,getPreparedRouteAvailability,getMapView,describeBubbleScale,describeColorScale,type ColorScale,type MapFrame,type ResolvedMapColorAxis} from '@neural-maps/core';
+import {pointSymbolPath,isPreparedPointImage,type BubbleScaleDescription,type BubbleScaleTick,createColorScaleSampler,getAreaLayerCategories,getAreaLayerCategoryIndex,getPreparedRouteAvailability,getMapView,describeBubbleScale,describeColorScale,type ColorScale,type MapFrame,type ResolvedMapColorAxis} from '@neural-maps/core';
 import type {NativeMapData,NativeMapSelection} from './scene.js';
 
 export interface ColorLegendContext {
@@ -22,12 +22,17 @@ export interface ColorLegendRule {
   readonly indicator?:boolean;
   readonly classToggle?:'disabled'|'automatic'|'controlled';
 }
-export interface ColorLegendOptions extends ColorLegendRule {
+export interface LegendAppearance {
+  /** Native keys flow outside the plot to leave touch targets unobstructed. */
+  readonly position?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
+  readonly width?:number;
   readonly maxLegends?:number;
   readonly fontSize?:number;
   readonly background?:string;
   readonly textColor?:string;
   readonly borderColor?:string;
+}
+export interface ColorLegendOptions extends ColorLegendRule, LegendAppearance {
   readonly regions?:ColorLegendRule|false;
   readonly layers?:Readonly<Record<string,ColorLegendRule|false>>;
   readonly axes?:Readonly<Record<string,ColorLegendRule|false>>;
@@ -45,7 +50,7 @@ export interface ColorLegendRow {
   readonly index?:number;
   readonly hidden?:boolean;
 }
-export interface ColorLegendPanel extends ColorLegendPage {
+export interface ColorLegendPanel extends ColorLegendPage, ReturnType<typeof legendLayout> {
   readonly title:string;
   readonly testId:string;
   readonly key:string;
@@ -53,8 +58,6 @@ export interface ColorLegendPanel extends ColorLegendPage {
   readonly mode:NonNullable<ColorLegendRule['classToggle']>;
   readonly hidden:readonly number[];
   readonly rows:readonly ColorLegendRow[];
-  readonly boxStyle?:{backgroundColor:string;borderColor:string;borderWidth:number};
-  readonly textStyle?:{color:string;fontSize:number};
   readonly indicator?:(item:NativeMapSelection)=>{text:string;color:string;index?:number}|undefined;
 }
 
@@ -93,17 +96,9 @@ export function colorPanels(frame:MapFrame,data:NativeMapData,hidden:readonly nu
   for(const layer of frame.routeLayers)if(layer.colorScale)
     sources.push({context:{kind:'route',layerId:layer.id,name:layer.name},scale:layer.colorScale,domain:layer.colorDomain});
 
-  const max=rules.maxLegends??Infinity;
-  if(rules.maxLegends!==undefined && (!Number.isSafeInteger(max)||max<1))
-    throw new RangeError('Expected a positive legend count.');
-  const fontSize=rules.fontSize??15;
-  if(!Number.isFinite(fontSize)||fontSize<1||fontSize>128)throw new RangeError('Expected legend text size of 1–128.');
-  const textStyle=rules.fontSize!==undefined||rules.textColor!==undefined
-    ?{color:paint(rules.textColor,'#16344a'),fontSize}:undefined;
-  const boxStyle=rules.background!==undefined||rules.borderColor!==undefined
-    ?{backgroundColor:paint(rules.background,'transparent'),borderColor:paint(rules.borderColor,'transparent'),borderWidth:rules.borderColor?1:0}:undefined;
+  const layout=legendLayout(rules);
   for(const {context,domain,scale,missing} of sources) {
-    if(panels.length>=max)break;
+    if(panels.length>=layout.max)break;
     const {layerId,axis,kind}=context;
     if(layerId && grouped.has(layerId))continue;
     const override=axis?own(rules.axes,axis.id):layerId?own(rules.layers,layerId):rules.regions;
@@ -167,11 +162,45 @@ export function colorPanels(frame:MapFrame,data:NativeMapData,hidden:readonly nu
       if(index!==undefined&&!rows.some(row=>row.index===index&&!row.hidden))return;
       return {color,index,text:label??number(value)};
     }:undefined;
-    panels.push({id,boxStyle,textStyle,indicator,context:Object.freeze(context),page,pageCount,classCount,hidden:excluded,
+    panels.push({id,...layout,indicator,context:Object.freeze(context),page,pageCount,classCount,hidden:excluded,
       testId,key:axis?'axis-'+axis.id:layerId?kind+'-'+layerId:'regions',vertical:rule.orientation==='vertical',
       title:rule.title??context.name,mode:rule.classToggle??(kind==='map'?'automatic':'disabled'),rows});
   }
   return panels;
+}
+
+function legendLayout(rules:LegendAppearance) {
+  const max=rules.maxLegends??Infinity;
+  if(rules.maxLegends!==undefined && (!Number.isSafeInteger(max)||max<1))
+    throw new RangeError('Expected a positive legend count.');
+  const fontSize=rules.fontSize??15;
+  if(!Number.isFinite(fontSize)||fontSize<1||fontSize>128)throw new RangeError('Expected legend text size of 1–128.');
+  const textStyle=rules.fontSize!==undefined||rules.textColor!==undefined
+    ?{color:paint(rules.textColor,'#16344a'),fontSize}:undefined;
+  const boxStyle=rules.background!==undefined||rules.borderColor!==undefined
+    ?{backgroundColor:paint(rules.background,'transparent'),borderColor:paint(rules.borderColor,'transparent'),borderWidth:rules.borderColor?1:0}:undefined;
+  const {position,width}=rules;
+  if(position!==undefined&&!['top-left','top-right','bottom-left','bottom-right'].includes(position))
+    throw new RangeError('Expected a legend corner.');
+  if(width!==undefined&&(!Number.isFinite(width)||width<80||width>1400))
+    throw new RangeError('Expected legend width of 80–1400.');
+  const placement=position||width!==undefined?{
+    alignSelf:position?.endsWith('right')?'flex-end' as const:'flex-start' as const,
+    maxWidth:'100%' as const,...(width===undefined?{}:{width}),
+  }:undefined;
+  return {max,above:!!position?.startsWith('top'),placement,boxStyle,textStyle};
+}
+
+/** Core owns both magnitude sizing and contour rotation. Keep the same glyph in exports. */
+function sizeTick(scale:BubbleScaleDescription,t:BubbleScaleTick,text:string) {
+  const {symbol,rotation,strokeWidth,opacity}=scale;
+  const path=isPreparedPointImage(symbol)?'':pointSymbolPath(symbol,t.radius,rotation);
+  const half=Math.ceil(t.radius*Math.SQRT2+strokeWidth/2+1);
+  const side=half*2;
+  const appearance=' fill="'+paint(t.color,'#45647b')+'" fill-opacity="'+opacity+'" stroke="'+paint(scale.stroke,'#ffffff')+'" stroke-width="'+strokeWidth+'"';
+  const glyph=path&&symbol!=='circle'?'<path d="'+path+'" fill-rule="evenodd"'+appearance+'/>':'<circle cx="0" cy="0" r="'+t.radius+'"'+appearance+'/>';
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+side+' '+side+'"><g transform="translate('+half+','+half+')">'+glyph+'</g></svg>';
+  return {...t,text,side,svg,glyph};
 }
 
 export interface BubbleLegendContext {
@@ -187,16 +216,18 @@ export interface BubbleLegendRule {
   readonly tickValues?:readonly number[];
   readonly formatValue?:(value:number,context:BubbleLegendContext)=>string;
 }
-export interface BubbleLegendOptions extends BubbleLegendRule {
+export interface BubbleLegendOptions extends BubbleLegendRule, LegendAppearance {
   readonly orientation?:'horizontal'|'vertical';
   readonly layers?:Readonly<Record<string,BubbleLegendRule|false>>;
 }
 
 export function bubblePanels(data:NativeMapData,size:{width:number;height:number}|undefined,format:(value:number)=>string) {
   const options=data.bubbleLegend;
-  const result=new Map<string,{title:string;vertical:boolean;sizes:readonly {value:number;color:string;radius:number;text:string}[]}>();
+  const result=new Map<string,{title:string;vertical:boolean;layout:ReturnType<typeof legendLayout>;sizes:ReturnType<typeof sizeTick>[]}>();
   if(data.showLegend===false||options===false)return result;
+  const layout=legendLayout(options??{});
   for(const layer of data.pointLayers??[]) {
+    if(result.size>=layout.max)break;
     if(layer.type!=='bubble'||data.hiddenLayers?.includes(layer.id))continue;
     const override=options?.layers&&Object.hasOwn(options.layers,layer.id)?options.layers[layer.id]:undefined;
     if(override===false)continue;
@@ -208,9 +239,9 @@ export function bubblePanels(data:NativeMapData,size:{width:number;height:number
     const sizes=scale.value.ticks.map(t=>{
       const text=rule.formatValue?rule.formatValue(t.value,context):format(t.value);
       if(typeof text!=='string'||text.length>1024)throw new TypeError('Expected a short bubble label.');
-      return {...t,text};
+      return sizeTick(scale.value,t,text);
     });
-    result.set(layer.id,{title:rule.title??layer.name,vertical:rule.orientation==='vertical',sizes});
+    result.set(layer.id,{layout,title:rule.title??layer.name,vertical:rule.orientation==='vertical',sizes});
   }
   return result;
 }

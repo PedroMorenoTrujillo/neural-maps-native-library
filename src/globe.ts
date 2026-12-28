@@ -1,4 +1,10 @@
-import type {MapFrame, XY} from '@neural-maps/core';
+import type {MapFrame, Position, XY} from '@neural-maps/core';
+
+/** Undo Core's screen rotation before converting the drag to angular motion. */
+export function draggedCenter(center:Position,roll:number,radius:number,dx:number,dy:number):Position {
+  const angle=roll*Math.PI/180, c=Math.cos(angle),s=Math.sin(angle),degrees=180/Math.PI/radius;
+  return [center[0]-(dx*c+dy*s)*degrees,Math.max(-90,Math.min(90,center[1]+(dy*c-dx*s)*degrees))];
+}
 
 /** A sector around an orthographic globe. Radius is relative to the limb (1). */
 export interface GlobeSector {

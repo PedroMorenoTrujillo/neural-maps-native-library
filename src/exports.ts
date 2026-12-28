@@ -10,7 +10,7 @@ export interface AnnotationSources {
   areas?:readonly string[];
 }
 
-type Row = {text:string; color:string; radius?:number; hidden?:boolean};
+type Row = {text:string; color:string; radius?:number; side?:number; glyph?:string; hidden?:boolean};
 const escape=(s:string)=>s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 
 /** Self-contained, text-based legend. Long captions determine the document width. */
@@ -24,11 +24,12 @@ export function legendSvg(groups:readonly {name:string;rows:readonly Row[]}[]):s
       parts.push(`<text x="12" y="${y+16}" font-weight="bold">${escape(name)}</text>`);
       y+=26;
     }
-    const half=Math.max(9,...rows.map(row=>row.radius??0));
+    const half=Math.max(9,...rows.map(row=>row.side?row.side/2:row.radius??0));
     for (const row of rows) {
       const color=paint(row.color,'#45647b'), cy=y+half;
       parts.push(row.radius===undefined ?
         `<rect x="12" y="${y}" width="18" height="18" fill="${color}" opacity="${row.hidden ? 0.4 : 1}"/>` :
+        row.glyph ? `<g transform="translate(${12+half},${cy})">${row.glyph}</g>` :
         `<circle cx="${12+half}" cy="${cy}" r="${row.radius}" fill="${color}"/>`);
       parts.push(`<text x="${22+2*half}" y="${cy+5}">${escape(row.text)}</text>`);
       width=Math.max(width,42+2*half+row.text.length*14);

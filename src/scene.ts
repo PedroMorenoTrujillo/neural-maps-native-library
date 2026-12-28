@@ -89,6 +89,8 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   surface?: NativeSurface;
   projection?: NativeProjection;
   globeCenter?: Position;
+  /** Initial clockwise geographic roll in degrees. Reset restores this angle. */
+  roll?: number;
   globeMotion?: import('./globe-motion.js').GlobeMotion;
   sectors?: readonly GlobeSector[];
   activeSector?: string;
@@ -144,7 +146,7 @@ export interface ViewState {
 export function home(data?: NativeMapData): ViewState {
   const limits = data?.zoomLimits;
   const zoom = limits ? Math.max(limits[0], Math.min(1, limits[1])) : 1;
-  return {legendPages:new Map(),layerMasks:data?.hiddenColorClasses?.layers,hiddenLayers:data?.hiddenLayers,hidden: data?.hiddenColorClasses?.regions ?? [], camera: {zoom, panX: 0, panY: 0}, roll: 0};
+  return {legendPages:new Map(),layerMasks:data?.hiddenColorClasses?.layers,hiddenLayers:data?.hiddenLayers,hidden: data?.hiddenColorClasses?.regions ?? [], camera: {zoom, panX: 0, panY: 0}, roll: data?.map.coordinateSpace==='geographic'&&!data.raster ? data.roll??0 : 0};
 }
 
 export function layout(data: NativeMapData, width: number, height: number, roll: number, hidden: readonly number[] = data.hiddenColorClasses?.regions ?? []) {

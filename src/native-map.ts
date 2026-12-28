@@ -3,6 +3,7 @@ import {getMapAnnotations,readAnnotationsJson,type PlannedAnnotation,type Prepar
 import {shapes,shapeDrawing,shapeSvg} from './annotation-drawing.js';
 import {tipAnchor,tipPlacement} from './tooltip-placement.js';
 import {formatTooltipBlock,sharedTooltip,tooltipStyle} from './tooltip.js';
+import {draggedCenter} from './globe.js';
 import {supportsGlobeMotion} from './globe-motion.js';
 import {insetPoint,insetSize,linkedCameras,gestureView} from './insets.js';
 import {annotations,insetSvg,resolveReference,type NativeItemReference} from './scene.js';
@@ -78,6 +79,86 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
       }
     </ng-template>
     @if (source().legendPosition==='top-right') { <ng-container [ngTemplateOutlet]="layerKey"/> }
+    <ng-template #colors>
+      @for(panel of panels();track panel.id) {
+        <view [style]="panel.placement">
+        @if (panel.title && (panel.pageCount>1 || panel.context.kind!=='map' || panel.title!==source().title)) {
+          <text class="subtitle" accessibilityRole="header">{{panel.title}}</text>
+        }
+        <view class="row" [testID]="panel.testId" [style]="panel.boxStyle" [style.flexDirection]="panel.vertical?'column':'row'">
+          @if (colorValue(); as current) {
+            @if(current.panel===panel.id) {
+              <view class="tick" [accessible]="true" [testID]="'map-value-'+panel.key"
+                accessibilityLiveRegion="polite" [accessibilityLabel]="panel.title+' · '+current.text">
+                <view class="swatch" [style.backgroundColor]="current.color"/>
+                <text class="label" [style]="panel.textStyle" [style.fontWeight]="'bold'">{{current.text}}</text>
+              </view>
+            }
+          }
+          @for (row of panel.rows;track $index) {
+            @if (row.index!==undefined && panel.mode!=='disabled') {
+              <pressable class="key" accessibilityRole="button"
+                [testID]="'map-class-'+(panel.key==='regions'?'':panel.key+'-')+row.index"
+                [accessibilityLabel]="panel.title+', '+row.text" [accessibilityState]="{selected:!row.hidden}"
+                [style.opacity]="row.hidden ? 0.55 : 1" (press)="toggleClass(panel,row)">
+                <view class="swatch" [style.backgroundColor]="row.color"/>
+                <text class="label" [style]="panel.textStyle">{{row.text}}</text>
+              </pressable>
+            } @else {
+              <view class="tick" [accessible]="true" [style.opacity]="row.hidden ? 0.55 : 1"
+                [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+row.text">
+                <view class="swatch" [style.backgroundColor]="row.color"/>
+                <text class="label" [style]="panel.textStyle">{{row.text}}</text>
+              </view>
+            }
+          }
+        </view>
+        @if (panel.pageCount>1) {
+          <view class="row">
+            @for (step of steps;track step) {
+              @if (step===1) {
+                <text class="tick" [testID]="'map-page-'+panel.key"
+                  [accessibilityLabel]="pageLabel(panel)" accessibilityLiveRegion="polite">{{pageLabel(panel)}}</text>
+              }
+              <pressable class="control" accessibilityRole="button"
+                [testID]="(step===1?'map-legend-next-':'map-legend-prev-')+panel.key"
+                [accessibilityLabel]="pageAction(step)+', '+panel.title"
+                [accessibilityState]="{disabled:panel.page+step<0 || panel.page+step>=panel.pageCount}"
+                [disabled]="panel.page+step<0 || panel.page+step>=panel.pageCount"
+                (press)="setColorLegendPage(panel.id,panel.page+step)">
+                <text>{{pageAction(step)}}</text>
+              </pressable>
+            }
+          </view>
+        }
+        </view>
+      }
+    </ng-template>
+    <ng-template #sizes>
+      @if (frame(); as scene) {
+        @for (layer of scene.pointLayers; track layer.id) {
+          @if (references().get(layer.id); as reference) {
+            <view [style]="reference.layout.placement">
+              <text class="subtitle" accessibilityRole="header">{{reference.title}}</text>
+              <view class="row" [testID]="'map-size-'+layer.id" [style]="reference.layout.boxStyle"
+                [style.flexDirection]="reference.vertical?'column':'row'">
+                @for (tick of reference.sizes; track tick.value) {
+                  <view class="tick" [accessible]="true" [testID]="'map-size-'+layer.id+'-'+$index"
+                    [accessibilityLabel]="(en()?'Size key, ':'Escala de tamaños, ')+reference.title+', '+tick.text">
+                    <view [style.width]="tick.side" [style.height]="tick.side" [accessible]="false">
+                      <ng-icon class="drawing" [svg]="tick.svg"/>
+                    </view>
+                    <text class="label" [style]="reference.layout.textStyle">{{tick.text}}</text>
+                  </view>
+                }
+              </view>
+            </view>
+          }
+        }
+      }
+    </ng-template>
+    @if (panels()[0]?.above) { <ng-container [ngTemplateOutlet]="colors"/> }
+    @if (sizesAbove()) { <ng-container [ngTemplateOutlet]="sizes"/> }
     <view #plot class="plot" testID="map-plot" [style.backgroundColor]="background()" [style.height]="plotHeight()" (layout)="measure($event)" [collapsable]="false">
       <view class="drawing" [gesture]="gestures()" [collapsable]="false">
       @if (frame(); as scene) {
@@ -281,57 +362,8 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
         <pressable class="control" testID="map-back" accessibilityRole="button"
           (press)="back()"><text>{{en() ? 'Back' : 'Volver'}}</text></pressable>
       }
-      @for(panel of panels();track panel.id) {
-        @if (panel.title && (panel.pageCount>1 || panel.context.kind!=='map' || panel.title!==source().title)) {
-          <text class="subtitle" accessibilityRole="header">{{panel.title}}</text>
-        }
-        <view class="row" [testID]="panel.testId" [style]="panel.boxStyle" [style.flexDirection]="panel.vertical?'column':'row'">
-          @if (colorValue(); as current) {
-            @if(current.panel===panel.id) {
-              <view class="tick" [accessible]="true" [testID]="'map-value-'+panel.key"
-                [accessibilityLabel]="panel.title+' · '+current.text">
-                <view class="swatch" [style.backgroundColor]="current.color"/>
-                <text class="label" [style]="panel.textStyle" [style.fontWeight]="'bold'">{{current.text}}</text>
-              </view>
-            }
-          }
-          @for (row of panel.rows;track $index) {
-            @if (row.index!==undefined && panel.mode!=='disabled') {
-              <pressable class="key" accessibilityRole="button"
-                [testID]="'map-class-'+(panel.key==='regions'?'':panel.key+'-')+row.index"
-                [accessibilityLabel]="panel.title+', '+row.text" [accessibilityState]="{selected:!row.hidden}"
-                [style.opacity]="row.hidden ? 0.55 : 1" (press)="toggleClass(panel,row)">
-                <view class="swatch" [style.backgroundColor]="row.color"/>
-                <text class="label" [style]="panel.textStyle">{{row.text}}</text>
-              </pressable>
-            } @else {
-              <view class="tick" [accessible]="true" [style.opacity]="row.hidden ? 0.55 : 1"
-                [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+row.text">
-                <view class="swatch" [style.backgroundColor]="row.color"/>
-                <text class="label" [style]="panel.textStyle">{{row.text}}</text>
-              </view>
-            }
-          }
-        </view>
-        @if (panel.pageCount>1) {
-          <view class="row">
-            @for (step of steps;track step) {
-              @if (step===1) {
-                <text class="tick" [testID]="'map-page-'+panel.key"
-                  [accessibilityLabel]="pageLabel(panel)" accessibilityLiveRegion="polite">{{pageLabel(panel)}}</text>
-              }
-              <pressable class="control" accessibilityRole="button"
-                [testID]="(step===1?'map-legend-next-':'map-legend-prev-')+panel.key"
-                [accessibilityLabel]="pageAction(step)+', '+panel.title"
-                [accessibilityState]="{disabled:panel.page+step<0 || panel.page+step>=panel.pageCount}"
-                [disabled]="panel.page+step<0 || panel.page+step>=panel.pageCount"
-                (press)="setColorLegendPage(panel.id,panel.page+step)">
-                <text>{{pageAction(step)}}</text>
-              </pressable>
-            }
-          </view>
-        }
-      }
+      @if (!panels()[0]?.above) { <ng-container [ngTemplateOutlet]="colors"/> }
+      @if (!sizesAbove()) { <ng-container [ngTemplateOutlet]="sizes"/> }
       @for (layer of scene.tileLayers; track layer.id) {
         <text class="subtitle" accessibilityRole="header">{{layer.name}}</text>
         <view class="row">
@@ -414,18 +446,6 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
       }
       @for (layer of scene.pointLayers; track layer.id) {
         <text class="subtitle">{{layer.name}} · {{layer.visibleCount}} / {{layer.totalCount}}</text>
-        @if (source().showLegend!==false && references().get(layer.id); as reference) {
-          @if(reference.title!==layer.name) { <text class="subtitle" accessibilityRole="header">{{reference.title}}</text> }
-          <view class="row" [testID]="'map-size-'+layer.id" [style.flexDirection]="reference.vertical?'column':'row'">
-            @for (tick of reference.sizes; track tick.value) {
-              <view class="tick" [accessible]="true" [accessibilityLabel]="(en()?'Size key, ':'Escala de tamaños, ')+tick.text">
-                <view [style.width]="tick.radius*2" [style.height]="tick.radius*2"
-                  [style.borderRadius]="tick.radius" [style.backgroundColor]="tick.color"/>
-                <text>{{tick.text}}</text>
-              </view>
-            }
-          </view>
-        }
         <view class="row">
           @if (layer.points.length > 24) {
             <pressable class="control" [testID]="'points-prev-'+layer.id" accessibilityRole="button"
@@ -539,7 +559,7 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
     .plane { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
 
     .subtitle { font-weight: 600; }
-    .tick { min-width: 44px; min-height: 44px; flex-direction: row; align-items: center; gap: 5px; align-self: center; }
+    .tick { max-width: 100%; min-width: 44px; min-height: 44px; flex-direction: row; align-items: center; gap: 5px; align-self: center; }
     .drawing { width: 100%; height: 100%; }
     .row { flex-direction: row; flex-wrap: wrap; gap: 8px; }
     .key, .control { flex-direction: row; gap: 8px; align-items: center; justify-content: center;
@@ -1083,12 +1103,15 @@ export class NativeMap {
     this.areaPages.update(pages=>new Map(pages).set(id,Math.max(0,
       Math.min((pages.get(id)??0)+step,Math.ceil(total/12)-1))));
   }
+  readonly bubbleLegend=input<NativeMapData['bubbleLegend']>();
   private readonly bubbleResult=computed(()=>{
-    try {return {value:bubblePanels(this.model(),this.size(),this.formatData)};}
+    const data=this.model(),override=this.atRoot()?this.bubbleLegend():undefined;
+    try {return {value:bubblePanels(override===undefined?data:{...data,bubbleLegend:override},this.size(),this.formatData)};}
     catch(error) {return {error};}
   });
   protected readonly references=computed(()=>this.bubbleResult().value??new Map<string,never>());
 
+  protected readonly sizesAbove=computed(()=>this.references().values().next().value?.layout.above??false);
   protected readonly membersOpen = linkedSignal(() => { this.level().view.selected; return false; });
   protected toggleMembers() { this.membersOpen.update(value => !value); }
   protected readonly pointPages = linkedSignal(() => { this.frame(); return new Map<string,number>(); });
@@ -1708,7 +1731,7 @@ export class NativeMap {
     const reset=(f:MapFrame)=>({zoom:Math.max(f.cameraLimits[0],Math.min(f.cameraLimits[1],1)),panX:0,panY:0});
     const camera=reset(view);
     if(viewId==='main'){
-      if(this.globe())this.update({center:undefined,roll:0});
+      if(this.globe()||this.source().roll!==undefined)this.update({center:undefined,roll:home(this.source()).roll});
       if(!this.externalCamera()&&this.source().navigation?.syncInsetZoom&&frame.insets.length){
         // Reset each view to its own limits. Mirroring intermediate frames would cancel peer animations.
         this.stop();
@@ -2010,9 +2033,7 @@ export class NativeMap {
           if(map.panCenter && map.pan && event.numberOfPointers===1){
             const radius=touch.radius;
             if (!radius || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
-            const degrees=180/Math.PI/radius;
-            map.drawTurn([map.panCenter[0]-event.translationX*degrees,
-              Math.max(-90,Math.min(90,map.panCenter[1]+event.translationY*degrees))],radius);
+            map.drawTurn(draggedCenter(map.panCenter,map.roll(),radius,event.translationX,event.translationY),radius);
             return;
           }
           if (map.pan && event.numberOfPointers === 1 && Number.isFinite(event.translationX)

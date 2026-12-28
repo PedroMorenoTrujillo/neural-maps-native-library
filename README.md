@@ -484,3 +484,27 @@ export function editStation(map: NativeMap) {
 **ES**. `exportAnnotationsJson()` guarda el formato `neural-map-annotations-export/1`. `importAnnotationsJson(text)` valida antes de sustituir las capas. Conserva los estilos de círculos, rectángulos redondeados, líneas, polígonos y rótulos multilínea con conector. Las fuentes múltiples de CSS se conservan en el JSON y el texto nativo usa la fuente del sistema. En los recuadros se puede mover con `nudge`. El arrastre de anclajes solo está disponible en la vista principal.
 
 **EN**. `exportAnnotationsJson()` writes `neural-map-annotations-export/1`. `importAnnotationsJson(text)` validates before replacing layers. Styling survives round trips for circles, rounded rectangles, polylines, polygons and multiline labels with connectors. CSS font stacks are preserved in JSON and rendered using the system font. Use `nudge` inside insets. Touch dragging of handles is limited to the main plot.
+
+### Símbolos de escala y orientación / Scale symbols and orientation
+
+```ts
+import type {BubbleLegendOptions, ColorLegendOptions} from '@neural-maps/native';
+
+const sizes: BubbleLegendOptions = {
+  position: 'top-right', width: 300, fontSize: 15, maxLegends: 2,
+  background: '#f3f8fc', textColor: '#164567', borderColor: '#b9cedd',
+  layers: {cities: {tickValues: [15, 32, 64, 85], title: 'Volume'}}
+};
+const colors: ColorLegendOptions = {
+  position: 'bottom-left', width: 320, indicator: true,
+  regions: {pageSize: 2, classToggle: 'automatic'}
+};
+```
+
+**ES**. Enlaza `[bubbleLegend]="sizes"` y `[colorLegend]="colors"` para mover las claves sin reiniciar la cámara, la página, la selección ni los filtros de clase. También puedes incluirlas en los datos. Las cuatro esquinas combinan arriba o abajo con alineación izquierda o derecha. El ancho solicitado (80–1400 puntos) se limita al espacio disponible. Las claves quedan fuera de la superficie táctil. Elige marcas distintas dentro del dominio de la capa. Core calcula el radio para cada valor según el tamaño medido, el umbral y la escala por área o radio. El símbolo vectorial de la capa, su giro, trazo y opacidad se conservan en la clave y en `exportBubbleLegendSvg()`. La clave representa la escala de la capa. Las imágenes se representan por su radio y los estilos individuales de cada punto se omiten.
+
+**EN**. Bind `[bubbleLegend]="sizes"` and `[colorLegend]="colors"` to reposition keys without resetting camera, page, selection or class filters. Both options also work in data. The four corners combine above or below with left or right alignment. Requested width (80–1400 layout units) is bounded by the available space. Keys stay outside the touch surface. Choose distinct ticks within the layer domain. Core sizes each value using measured dimensions, threshold and area or radius scaling. The layer’s vector symbol, rotation, stroke and opacity carry through to the key and `exportBubbleLegendSvg()`. The key describes the layer scale. Images use a radius reference and individual point overrides are omitted.
+
+**ES**. Con `projection: 'orthographic'`, usa `globeCenter: [-3.7, 40.4]` y `roll: 30` para centrar Madrid y girar 30° en sentido horario. El arrastre sigue los ejes visibles. `rotate(10)` suma otros 10° y `resetView()` recupera los 30° iniciales. Con `preserveViewOnUpdate`, cambiar el centro explícitamente conserva el zoom dentro de sus límites y elimina el desplazamiento anterior. Los mapas planos y ráster no admiten esta rotación.
+
+**EN**. With `projection: 'orthographic'`, set `globeCenter: [-3.7, 40.4]` and `roll: 30` to center Madrid and turn 30° clockwise. Drag follows the displayed axes. `rotate(10)` adds 10° and `resetView()` returns to the initial 30°. With `preserveViewOnUpdate`, explicitly changing the center keeps zoom within limits and clears the old pan. Planar maps and raster tiles do not support this rotation.

@@ -29,6 +29,6 @@ export type {AnnotationSources,NativePngCapture} from './exports.js';
 export {annotationsJson} from './exports.js';
 export type {ColorLegendContext,ColorLegendRule,ColorLegendOptions,ColorLegendPage} from './legends.js';
 export type {NativeExportLayerSettings,NativeExportSerializer} from './export-layers.js';
-export type {BubbleLegendContext,BubbleLegendRule,BubbleLegendOptions} from './legends.js';
+export type {LegendAppearance,BubbleLegendContext,BubbleLegendRule,BubbleLegendOptions} from './legends.js';
 export type {NativeTooltipPosition, NativeTooltipPositionContext} from './tooltip-placement.js';
 export type {NativeItemAppearance,NativeItemPaintStyle,NativeItemPaint} from './item-appearance.js';

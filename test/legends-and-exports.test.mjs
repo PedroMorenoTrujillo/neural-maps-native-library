@@ -210,3 +210,72 @@ test('native value indicator samples the right scale, class page and override',(
   assert.equal(panels({...model,colorLegend:{maxLegends:1}}).length,1);
   assert.throws(()=>panels({...model,colorLegend:{maxLegends:0}}),RangeError);
 });
+
+import {pointSymbolPath,describeBubbleScale} from '@neural-maps/core';
+import {legendSvg} from '../dist/exports.js';
+import {draggedCenter} from '../dist/globe.js';
+
+test('size keys and exported glyphs match signed, rotated class samples at measured viewport sizes',()=>{
+  const values=[-20,0,60];
+  const layer=preparePointLayer(values.map((value,i)=>({id:String(i),coordinate:[i,0],value})),
+    {id:'cities',type:'bubble',symbol:'star',rotation:22,opacity:0.65,stroke:'#112233',strokeWidth:2,
+      negativePolicy:'absolute',negativeColor:'#ad1234',sizeByAbsoluteValue:true,minRadius:'2%',maxRadius:'8%'}).value;
+  const bubbleLegend={position:'top-right',width:210,textColor:'#123456',background:'#ffffff',
+    borderColor:'#112233',fontSize:17,orientation:'vertical',tickValues:values};
+  const source={...data,pointLayers:[layer],bubbleLegend};
+  const radii=[];
+  for(const size of [{width:360,height:300},{width:620,height:460}]){
+    const ref=bubblePanels(source,size,String).get('cities');
+    const scale=describeBubbleScale(layer,{...size,tickValues:values}).value;
+    assert.equal(ref.layout.above,true);
+    assert.deepEqual(ref.layout.placement,{alignSelf:'flex-end',maxWidth:'100%',width:210});
+    assert.equal(ref.layout.boxStyle.borderColor,'#112233');
+    assert.equal(ref.layout.textStyle.fontSize,17);
+    const exported=legendSvg([{name:'Cities',rows:ref.sizes}]);
+    for(const [i,t] of ref.sizes.entries()){
+      assert.equal(t.radius,scale.ticks[i].radius);
+      const path=pointSymbolPath('star',t.radius,22);
+      assert.ok(t.svg.includes(path)&&exported.includes(path));
+      assert.ok(t.svg.includes('fill-opacity="0.65"')&&t.svg.includes('stroke-width="2"'));
+      if(t.value<0)assert.equal(t.color,'#ad1234');
+    }
+    radii.push(Math.max(...ref.sizes.map(t=>t.radius)));
+  }
+  assert.ok(radii[1]>radii[0]);
+});
+
+test('both legend families reject invalid placement and apply limits after layer visibility',()=>{
+  const layer=id=>preparePointLayer([{id:'1',coordinate:[1,0],value:1}],{id,type:'bubble'}).value;
+  const d={...data,pointLayers:['one','two','three'].map(layer),hiddenLayers:['one'],bubbleLegend:{maxLegends:1}};
+  const size={width:300,height:180};
+  assert.deepEqual([...bubblePanels(d,size,String).keys()],['two']);
+  const frame=layout(model,size.width,size.height,0).value;
+  const panels=rule=>colorPanels(frame,{...model,colorLegend:rule},[],new Map(),String,'Missing');
+  for(const rule of [{width:79},{width:Infinity},{position:'center'},{maxLegends:0},{fontSize:NaN}]){
+    assert.throws(()=>bubblePanels({...d,bubbleLegend:rule},size,String),RangeError);
+    assert.throws(()=>panels(rule),RangeError);
+  }
+  assert.equal(panels({position:'top-left'})[0].above,true);
+  assert.equal(panels({position:'bottom-right'})[0].placement.alignSelf,'flex-end');
+});
+
+test('roll rotates orthographic frame and drag axes, updates retain only unchanged orientation',()=>{
+  const d={...data,projection:'orthographic',globeCenter:[0,0],roll:90,preserveViewOnUpdate:true};
+  const levels=updateLevels(d);
+  assert.equal(levels[0].view.roll,90);
+  const frame=layout(d,360,300,levels[0].view.roll).value;
+  const [x,y]=frame.projectionModel.forward([20,0]);
+  assert.ok(Math.abs(x)<1e-8&&y>0.3);
+  const [lon,lat]=draggedCenter([0,0],90,100,10,0);
+  assert.ok(Math.abs(lon)<1e-8&&lat< -5);
+  assert.equal(draggedCenter([0,78],0,100,0,40)[1],90);
+  Object.assign(levels[0].view,{roll:100,center:[10,5],camera:{zoom:2,panX:5,panY:10}});
+  const size={width:360,height:300};
+  const same=updateLevels({...d,globeCenter:[0,0]},levels,size)[0].view;
+  assert.equal(same.roll,100);
+  assert.deepEqual(same.center,[10,5]);
+  const changed=updateLevels({...d,globeCenter:[15,30],roll:-30},levels,size)[0].view;
+  assert.equal(changed.roll,-30);
+  assert.equal(changed.center,undefined);
+  assert.deepEqual(changed.camera,{zoom:2,panX:0,panY:0});
+});

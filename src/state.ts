@@ -89,8 +89,9 @@ function refresh(data:NativeMapData,old:Level,size?:Size) {
   const target=old.view.selected;
   if (target?.kind!=='point' || old.data.pointLayers===data.pointLayers) view.selected=target;
   if (data.projection===old.data.projection) {
-    view.roll=old.view.roll;
-    view.center=old.view.center;
+    if(data.roll===old.data.roll)view.roll=old.view.roll;
+    if(data.globeCenter?.[0]===old.data.globeCenter?.[0]&&data.globeCenter?.[1]===old.data.globeCenter?.[1])
+      view.center=old.view.center;
   }
   if (data.hiddenLayers===old.data.hiddenLayers) {
     const ids=new Set([data.raster?.layer.id,...[data.areaLayers,data.routeLayers,data.tileLayers,data.pointLayers]
@@ -117,8 +118,13 @@ function refresh(data:NativeMapData,old:Level,size?:Size) {
     globeCenter:v.center??d.globeCenter},size.width,size.height,v.roll,v.hidden);
   const from=viewport(plan(old.data,old.view),old.data.camera??old.view.camera);
   const to=plan(data,view);
-  if (from.status==='ok' && to.status==='ok' && !data.camera)
-    view.camera=retainCamera(from.value,to.value)??view.camera;
+  if (from.status==='ok' && to.status==='ok' && !data.camera) {
+    // Recentring on the old geography would undo a new explicit globe position.
+    const reoriented=data.projection==='orthographic'&&old.data.projection===data.projection&&
+      (data.globeCenter?.[0]!==old.data.globeCenter?.[0]||data.globeCenter?.[1]!==old.data.globeCenter?.[1]);
+    view.camera=reoriented?{...view.camera,zoom:Math.min(to.value.cameraLimits[1],
+      Math.max(to.value.cameraLimits[0],from.value.camera.zoom))}:retainCamera(from.value,to.value)??view.camera;
+  }
   if(target) {
     const next=viewport(to,data.camera??view.camera);
     const before=from.status==='ok' && describe(from.value,target,old.path,old.data);
