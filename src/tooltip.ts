@@ -52,7 +52,7 @@ export function sharedTooltip(frame:MapFrame,pixel:XY,options:MapQueryOptions={}
   const kinds=regions&&allows(rules,{kind:'region'},'tooltip')?options.kinds:
     (options.kinds??['point','bubble','cluster','route','tile','area','marker'] as const).filter(k=>k!=='region');
   if(!Array.isArray(kinds)&&kinds!==undefined || kinds?.length===0)return;
-  const filterItems=!!rules?.regions?.items||Object.values(rules?.layers??{}).some(rule=>rule.items);
+  const filterItems=!!rules?.markers||!!rules?.regions?.items||Object.values(rules?.layers??{}).some(rule=>rule.items);
   const limit=options.maxItems??16;
   if(!Number.isInteger(limit)||limit<1||limit>256)return;
   const result=queryMapItems(frame,pixel.x,pixel.y,{...options,kinds,maxItems:filterItems?256:limit,
@@ -60,7 +60,7 @@ export function sharedTooltip(frame:MapFrame,pixel:XY,options:MapQueryOptions={}
   if(result.status!=='ok'||!result.value.items.length)return;
   const {viewId}=result.value;
   const matches=filterItems?result.value.items.filter(i=>allows(rules,{
-    kind:i.kind==='region'||i.kind==='area'||i.kind==='route'||i.kind==='tile'?i.kind:'point',
+    kind:i.kind==='marker'||i.kind==='region'||i.kind==='area'||i.kind==='route'||i.kind==='tile'?i.kind:'point',
     layerId:i.layerId,id:i.id,
   },'tooltip')):result.value.items;
   if(!matches.length)return;

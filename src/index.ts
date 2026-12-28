@@ -1,3 +1,5 @@
+export type {NativeLabelAnnotation} from './scene.js';
+export type {MapMarker, PlannedMarker} from '@neural-maps/core';
 export {exportMapCsv, exportAreasCsv, exportTilesCsv, exportRoutesCsv, exportPointsCsv, type NativeCsvSource} from './csv.js';
 export type {GlobeSector} from './globe.js';
 export type {Highlight,PointDrag,MapCaption,RegionChart,ChartPart,ChartHit} from './studio.js';

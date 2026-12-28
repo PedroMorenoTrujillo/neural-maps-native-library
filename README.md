@@ -405,3 +405,37 @@ function onRasterTileEvent({ layerId, tile, status }: RasterTileEvent) {
 **ES**. Añade la función al objeto de datos del mapa o usa `map.subscribe` con el filtro `{ types: ['rasterTile'] }`. El evento de la suscripción incluye el resultado en `event.event`. La capa local debe resolver una imagen PNG válida para que se monte Image. Si no produce una imagen no hay intento de decodificación.
 
 **EN**. Add the function to the map data object or filter `map.subscribe` with `{ types: ['rasterTile'] }`. The subscription exposes the result as `event.event`. A local resolver must supply a valid PNG for Image to mount. No image means no decode attempt.
+
+## Marcadores, rótulos interactivos y escalas
+
+Un marcador de Core usa `{kind:'marker',id}`. Un punto usa `{kind:'point',layerId,id}`. Pueden compartir identificador. Al superponerlos, Core resuelve el orden de las capas. Para activar un rótulo de forma independiente, asigna un identificador único a `MapCaption` y establece `interactive:true`. Solo se puede activar si Core lo ha colocado. Su destino es `{kind:'annotation',id}`. El evento conserva el texto, el anclaje y la caja girada en `NativeLabelAnnotation`.
+
+Enlaza `[selectedTarget]` para controlar la selección. Con `null` la selección está vacía y con `undefined` el mapa la gestiona. Los callbacks se ejecutan al proponer la selección, también cuando la aplicación aún debe aceptarla. Usa `subscribe` y comprueba `event.applied` en los eventos de tipo `selection`. Si cambian las mediciones, `preserveViewOnUpdate:true` mantiene un marcador por su identificador mientras siga disponible.
+
+## Markers, interactive labels and scales
+
+A Core marker uses `{kind:'marker',id}`. A point uses `{kind:'point',layerId,id}`. They can share an ID. Core layer order determines which one receives a tap. Set `interactive:true` on a uniquely identified `MapCaption` to activate it separately from its anchor. Only placed captions are available. Use `{kind:'annotation',id}` for activation. The callback receives a `NativeLabelAnnotation` with its text, anchor target and rotated bounds.
+
+Bind `[selectedTarget]` to control selection. Pass `null` for an empty selection or `undefined` to let the map manage it. Callbacks also run for proposed selections awaiting approval. Subscribe to `selection` events and check `event.applied`. When measurements change, `preserveViewOnUpdate:true` keeps an available marker selected by ID.
+
+```ts
+import type {NativeMapData, NativeLabelAnnotation} from '@neural-maps/native';
+
+export function withStation(
+  atlas: NativeMapData,
+  onMarkerSelect: (id: string) => void,
+  onAnnotationSelect: (label: NativeLabelAnnotation) => void,
+): NativeMapData {
+  return {
+    ...atlas, preserveViewOnUpdate: true,
+    markers: [{id:'station', name:'Atlantic', coordinate:[-36, 25], value:0}],
+    onMarkerSelect, onAnnotationSelect,
+    interaction: {markers:{selection:true}, annotations:{hover:true}},
+    colorLegend: {indicator:true, fontSize:15, textColor:'#164567', maxLegends:3},
+  };
+}
+```
+
+**ES**. La leyenda muestra el color y valor de la entidad activa, incluido el cero. Se omiten valores ausentes, grupos, marcadores, rótulos y clases ocultas o de otra página. Se pueden ajustar el fondo, el borde y la tipografía de las filas. El indicador está en la lista accesible y no se exporta como parte de la escala estática.
+
+**EN**. The legend shows the active item's color and value, including zero. Missing values, clusters, markers, captions and hidden or off-page classes are excluded. Rows support background, border and text styling. The indicator belongs to the accessible list and is omitted from static legend exports.

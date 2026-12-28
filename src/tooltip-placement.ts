@@ -1,4 +1,4 @@
-import {resolveMapAnchor,type Bounds,type MapFrame,type XY} from '@neural-maps/core';
+import {getMapView,resolveMapAnchor,type Bounds,type MapFrame,type XY} from '@neural-maps/core';
 import type {NativeMapTarget} from './scene.js';
 
 type Side='top'|'right'|'bottom'|'left';
@@ -23,11 +23,18 @@ export interface NativeTooltipPosition {
   positioner?:(context:NativeTooltipPositionContext)=>Readonly<XY>|undefined;
 }
 
-export function tipAnchor(frame:MapFrame,item:NativeMapTarget,mode:NativeTooltipPositionContext['mode'],pixel?:XY) {
+export function tipAnchor(frame:MapFrame,item:NativeMapTarget & {annotation?:XY},mode:NativeTooltipPositionContext['mode'],pixel?:XY) {
   if(mode==='pointer'&&pixel&&Number.isFinite(pixel.x)&&Number.isFinite(pixel.y))
     return {x:pixel.x,y:pixel.y};
   if(mode!=='fixed'){
     const {id,viewId}=item;
+    if(item.kind==='annotation')return item.annotation && {x:item.annotation.x,y:item.annotation.y};
+    if(item.kind==='marker') {
+      const marker=getMapView(frame,viewId??'main')?.markers.find(m=>m.id===id);
+      if(!marker)return;
+      const result=resolveMapAnchor(frame,{type:'pixel',x:marker.x,y:marker.y,viewId});
+      return result.status==='ok' && result.value ? {x:result.value.x,y:result.value.y} : undefined;
+    }
     const result=resolveMapAnchor(frame,item.kind==='region'?{type:'region',id,viewId}:
       item.kind==='tile'?{type:'tile',layerId:item.layerId,id}:
       {type:item.kind,layerId:item.layerId,id,viewId});

@@ -2,7 +2,7 @@ import {tipAnchor,tipPlacement} from './tooltip-placement.js';
 import {formatTooltipBlock,sharedTooltip,tooltipStyle} from './tooltip.js';
 import {supportsGlobeMotion} from './globe-motion.js';
 import {insetPoint,insetSize,linkedCameras,gestureView} from './insets.js';
-import {insetSvg,resolveReference,type NativeItemReference} from './scene.js';
+import {annotations,insetSvg,resolveReference,type NativeItemReference} from './scene.js';
 import {constrainPan,doubleTapView,zoomFactor,limitClusterZoom} from './navigation.js';
 import {getMapFeature,getMapView,insetForCoordinate,pixelToProjected,pixelToSourceCoordinate,mapInsetAt,withInsetCamera,type XY} from '@neural-maps/core';
 import {ExportRegistry} from './export-layers.js';
@@ -273,7 +273,16 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
         @if (panel.title && (panel.pageCount>1 || panel.context.kind!=='map' || panel.title!==source().title)) {
           <text class="subtitle" accessibilityRole="header">{{panel.title}}</text>
         }
-        <view class="row" [testID]="panel.testId" [style.flexDirection]="panel.vertical?'column':'row'">
+        <view class="row" [testID]="panel.testId" [style]="panel.boxStyle" [style.flexDirection]="panel.vertical?'column':'row'">
+          @if (colorValue(); as current) {
+            @if(current.panel===panel.id) {
+              <view class="tick" [accessible]="true" [testID]="'map-value-'+panel.key"
+                [accessibilityLabel]="panel.title+' · '+current.text">
+                <view class="swatch" [style.backgroundColor]="current.color"/>
+                <text class="label" [style]="panel.textStyle" [style.fontWeight]="'bold'">{{current.text}}</text>
+              </view>
+            }
+          }
           @for (row of panel.rows;track $index) {
             @if (row.index!==undefined && panel.mode!=='disabled') {
               <pressable class="key" accessibilityRole="button"
@@ -281,13 +290,13 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
                 [accessibilityLabel]="panel.title+', '+row.text" [accessibilityState]="{selected:!row.hidden}"
                 [style.opacity]="row.hidden ? 0.55 : 1" (press)="toggleClass(panel,row)">
                 <view class="swatch" [style.backgroundColor]="row.color"/>
-                <text class="label">{{row.text}}</text>
+                <text class="label" [style]="panel.textStyle">{{row.text}}</text>
               </pressable>
             } @else {
               <view class="tick" [accessible]="true" [style.opacity]="row.hidden ? 0.55 : 1"
                 [accessibilityLabel]="(en()?'Color scale, ':'Escala de color, ')+row.text">
                 <view class="swatch" [style.backgroundColor]="row.color"/>
-                <text class="label">{{row.text}}</text>
+                <text class="label" [style]="panel.textStyle">{{row.text}}</text>
               </view>
             }
           }
@@ -361,6 +370,25 @@ import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventD
             </pressable>
           }
         </view>
+      }
+      @for (note of notes();track note.id) {
+        <pressable class="key" accessibilityRole="button" [testID]="'map-annotation-'+note.id"
+          [accessibilityState]="{selected:selection()?.kind==='annotation' && selection()?.id===note.id,disabled:!selectable('annotation',undefined,note.id)}"
+          [accessibilityLabel]="(en()?'Annotation':'Anotación')+' · '+note.text"
+          [disabled]="!selectable('annotation',undefined,note.id)" (press)="choose({kind:'annotation',id:note.id})">
+          <text class="label">{{note.text}}</text>
+        </pressable>
+      }
+      @for (marker of scene.markers; track marker.id) {
+        @if(marker.x>=0 && marker.x<=scene.width && marker.y>=0 && marker.y<=scene.height) {
+          <pressable class="key" accessibilityRole="button" [testID]="'map-marker-'+marker.id"
+            [accessibilityState]="{selected:selection()?.kind==='marker' && selection()?.id===marker.id,disabled:!selectable('marker',undefined,marker.id)}"
+            [accessibilityLabel]="(en()?'Marker':'Marcador')+' · '+marker.name+(marker.value!=null?' · '+formatData(marker.value):'')"
+            [disabled]="!selectable('marker',undefined,marker.id)" (press)="choose({kind:'marker',id:marker.id})">
+            <view class="swatch" [style.backgroundColor]="'#164567'"/>
+            <text class="label">{{marker.name}}{{marker.value==null?'':' · '+formatData(marker.value)}}</text>
+          </pressable>
+        }
       }
       @for (layer of scene.pointLayers; track layer.id) {
         <text class="subtitle">{{layer.name}} · {{layer.visibleCount}} / {{layer.totalCount}}</text>
@@ -511,6 +539,7 @@ export class NativeMap {
   readonly colorClassVisibilityChange = output<ClassVisibility>();
   readonly eventError = output<unknown>();
   private readonly events = new NativeEvents();
+  private disposed=false;
   readonly subscribe = this.events.subscribe.bind(this.events);
   private notify(event:NativeMapEventDetail) {
     this.events.emit(event,()=>this.frame(),error=>{
@@ -629,9 +658,9 @@ export class NativeMap {
        (this.touchSelection()&&!this.hover()&&options?.touch===false) ||
        !allows(this.source().interaction,item,'tooltip'))return;
     const pixel=this.tipPixel(),frame=this.frame();
-    const shared=options?.shared&&pixel&&frame?sharedTooltip(frame,pixel,
+    const shared=item.kind!=='annotation'&&options?.shared&&pixel&&frame?sharedTooltip(frame,pixel,
       options.shared===true?{}:options.shared,this.source().interaction,this.source().trackRegions!==false):undefined;
-    if(options?.shared&&pixel&&!shared)return;
+    if(item.kind!=='annotation'&&options?.shared&&pixel&&!shared)return;
     return formatTooltipBlock(item,options,()=>this.tooltip(item),error=>this.eventError.emit(error),shared,this.formatData);
   });
   protected selectable(kind:NativeMapTarget['kind'],layerId?:string,id?:string) {
@@ -683,7 +712,7 @@ export class NativeMap {
     const {view, path} = this.level(), frame = this.frame();
     const controlled=this.externalSelection();
     const target=controlled===undefined ? view.selected : controlled;
-    return frame && target ? describe(frame, target, path) : undefined;
+    return frame && target ? describe(frame, target, path,this.decorations()) : undefined;
   });
   protected readonly hover = linkedSignal<NativeMapTarget | undefined>(() => {
     this.frame();
@@ -691,7 +720,7 @@ export class NativeMap {
   });
   protected readonly preview = computed(() => {
     const target = this.hover(), frame = this.frame();
-    return target && frame ? describe(frame, target, this.level().path) : this.selection();
+    return target && frame ? describe(frame, target, this.level().path,this.decorations()) : this.selection();
   });
   protected readonly background=computed(()=>paint(this.source().paint?.background,'#e6f4f7'));
   protected readonly texture=computed(()=>{
@@ -947,6 +976,10 @@ export class NativeMap {
       tileLabels:showLabels!==false && source.tileLabels,
       lineLabels:showLabels!==false && source.lineLabels};
   });
+  protected readonly notes=computed(()=>{
+    const frame=this.frame();
+    return frame?annotations(frame,this.decorations()):[];
+  });
   private readonly liveDecorations=computed(()=>{
     const options=this.decorations();
     return options.itemAppearance&&this.hover()?{...options,hoveredItem:this.hover(),selectedItem:this.selection()}:options;
@@ -1122,7 +1155,7 @@ export class NativeMap {
     let checked=viewport(layout(model,size.width,size.height,view.roll,view.hidden),view.camera);
     for(const camera of snapshot.insets) checked=insetView(checked,camera);
     if (checked.status!=='ok') return checked;
-    if (view.selected && !describe(checked.value,view.selected,current.path))
+    if (view.selected && !describe(checked.value,view.selected,current.path,{...model,captions:this.captions()??model.captions}))
       return this.invalidState('The saved selection is no longer available.');
     this.stop();
     this.cancelInsets();
@@ -1173,6 +1206,16 @@ export class NativeMap {
     } catch(error) {return {error};}
   });
   protected readonly panels=computed(()=>this.panelResult().value??[]);
+  protected readonly colorValue=computed(()=>{
+    const item=this.preview();
+    if(item)for(const panel of this.panels()){
+      try {
+        const value=panel.indicator?.(item);
+        if(value)return {...value,panel:panel.id};
+      }catch(error){untracked(()=>this.eventError.emit(error));}
+    }
+    return undefined;
+  });
   protected pageLabel(panel:ColorLegendPage) {
     return (this.en()?'Page ':'Página ')+(panel.page+1)+(this.en()?' of ':' de ')+panel.pageCount;
   }
@@ -1261,6 +1304,16 @@ export class NativeMap {
     });
     this.events.subscribe(event=>untracked(()=>this.source().onEvent?.(event)));
     this.events.subscribe(event=>{
+      if(event.type==='selection' && event.item?.annotation){
+        const note=event.item.annotation;
+        untracked(()=>this.source().onAnnotationSelect?.(note));
+      }
+      if(event.type==='selection' && event.item?.kind==='marker'){
+        const id=event.item.id;
+        untracked(()=>this.source().onMarkerSelect?.(id));
+      }
+    },{types:['selection']});
+    this.events.subscribe(event=>{
       if(event.type==='rasterTile')untracked(()=>this.source().onRasterTileEvent?.(event.event));
     },{types:['rasterTile']});
     let loaded=false;
@@ -1279,6 +1332,7 @@ export class NativeMap {
       });
     });
     inject(DestroyRef).onDestroy(() => {
+      this.disposed=true;
       this.stop();
       this.cancelInsets();
       this.exportRegistry.destroy();
@@ -1608,13 +1662,14 @@ export class NativeMap {
   }
 
   activateItem(reference:NativeItemReference):MapResult<NativeMapSelection> {
+    if(this.disposed)return this.unavailable();
     const frame=this.frame();
     if(!frame)return this.unavailable();
-    const item=resolveReference(frame,reference,this.level().path);
+    const item=resolveReference(frame,reference,this.level().path,this.decorations());
     if(!item||!this.selectable(item.kind,'layerId' in item?item.layerId:undefined,item.id))
       return this.invalidTarget('Unknown or disabled item.');
     const {id,viewId}=item;
-    this.choose(item.kind==='region'?{kind:'region',id,viewId}:{kind:item.kind,id,viewId,layerId:item.layerId});
+    this.choose('layerId' in item?{kind:item.kind,id,viewId,layerId:item.layerId}:{kind:item.kind,id,viewId});
     if(item.memberIds && this.externalSelection()===undefined && this.source().clusterZoom!==false)this.expand();
     return {status:'ok',value:item};
   }
@@ -1701,6 +1756,7 @@ export class NativeMap {
   selectTarget(target?:NativeMapTarget) { this.choose(target); }
 
   protected choose(target?: NativeMapTarget,touch=false,point?:XY) {
+    if(this.disposed)return;
     if (target && !this.selectable(target.kind,'layerId' in target ? target.layerId : undefined,target.id)) return;
     this.stop();
     this.pointHover();
@@ -1708,12 +1764,12 @@ export class NativeMap {
     this.tipPixel.set(point?{x:point.x,y:point.y}:undefined);
     const applied=this.externalSelection()===undefined;
     const frame=this.frame();
-    const item=target && frame ? describe(frame,target,this.level().path) : undefined;
+    const item=target && frame ? describe(frame,target,this.level().path,this.decorations()) : undefined;
     if (applied) this.update({selected:item ? target : undefined});
     this.tooltipHidden.set(false);
     if(point)this.pointer('activate',point,item);
     this.notify({type:'selection',item,applied});
-    this.selected.emit(item);
+    if(!this.disposed)this.selected.emit(item);
   }
 
   enter() {

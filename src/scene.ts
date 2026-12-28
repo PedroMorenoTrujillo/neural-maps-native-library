@@ -12,7 +12,7 @@ import {
   getTilePoint, hitTestTile, pixelToSourceCoordinate, type PreparedTileLayer, type Position,
   hitTestArea, getAreaFeature, type PreparedAreaLayer,
   fitMapBounds, getClusterBounds, getMapRoute, hitTestRoute, type PreparedRouteLayer,
-  describeColorScale, getMapFeature, getMapPoint, hitTestMap, hitTestPoint, planMap, pointSymbolPath,
+  queryMapItems, describeColorScale, getMapFeature, getMapPoint, hitTestMap, hitTestPoint, planMap, pointSymbolPath,
   type PreparedPointLayer, type PlannedPoint, visibleMapFeatures, withMapCamera, zoomCamera,
   type ColorScale, type MapCamera, type MapDatum, type MapFrame,
   type MapResult, type PreparedMap, type XY, getMapView, mapInsetAt,
@@ -20,7 +20,7 @@ import {
 import {routeSvg} from './routes.js';
 
 export type NativeProjection = 'equalEarth' | 'equirectangular' | 'mercator' | 'miller' | 'lambertConformalConic' | 'orthographic';
-export type NativeMapTarget = {viewId?:string} & ({kind: 'region'; id: string} | {kind: 'point'; layerId: string; id: string}
+export type NativeMapTarget = {viewId?:string} & ({kind: 'region'; id: string} | {kind:'annotation';id:string} | {kind: 'marker'; id:string} | {kind: 'point'; layerId: string; id: string}
   | {kind: 'area'; layerId: string; id: string; surfaceValue?:number}
   | {kind: 'tile'; layerId: string; id: string}
   | {kind: 'route'; layerId: string; id: string});
@@ -42,12 +42,17 @@ export interface MapInteractionGroup extends MapInteractionRule {
 
 export interface MapInteractionOptions extends MapInteractionRule {
   regions?: MapInteractionGroup;
+  markers?: MapInteractionGroup;
+  annotations?: MapInteractionGroup;
   layers?: Readonly<Record<string, MapInteractionGroup>>;
 }
 
 export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
-  'colorAxes' | 'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
+  'markers' | 'colorAxes' | 'viewBounds' | 'regionVisibility' | 'colors' | 'hiddenLayers' | 'hiddenColorClasses' | 'zoomLimits' | 'padding'> {
   description?: string;
+  /** Fired once on activation, including proposals for a controlled selection. */
+  onAnnotationSelect?:(label:NativeLabelAnnotation)=>void;
+  onMarkerSelect?:(id:string)=>void;
   onRasterTileEvent?:(event:import('./remote.js').RasterTileEvent)=>void;
   onEvent?:(event:import('./state.js').NativeMapEvent)=>void;
   onEventError?:(error:unknown)=>void;
@@ -114,6 +119,7 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
 }
 
 export type NativeMapSelection = NativeMapTarget & {
+  annotation?:NativeLabelAnnotation;
   colorValue?: number | null;
   memberIds?: readonly string[];
   name: string;
@@ -147,7 +153,7 @@ export function layout(data: NativeMapData, width: number, height: number, roll:
     colorAxes: data.colorAxes ?? (data.sharedScale ? [{
       id: 'shared', regions: true, layers: data.areaLayers?.map(l => l.id) ?? [], scale: data.sharedScale,
     }] : undefined),
-    routeLayers: data.routeLayers, pointLayers: data.pointLayers, hiddenColorClasses: {...data.hiddenColorClasses, regions: hidden},
+    markers:data.markers, routeLayers: data.routeLayers, pointLayers: data.pointLayers, hiddenColorClasses: {...data.hiddenColorClasses, regions: hidden},
     width, height, padding: data.padding ?? (data.projection==='orthographic' && data.sectors?.length
       ? Math.min(width,height)*0.28 : 14), zoomLimits: data.zoomLimits ?? [1, data.maxZoom ?? 12],
     projection: data.map.coordinateSpace === 'planar' ? 'planar'
@@ -179,7 +185,8 @@ export function regionAt(frame: MapFrame, point: XY) {
 }
 
 export function allows(options: MapInteractionOptions | undefined, target: Pick<NativeMapTarget,'kind'> & {layerId?: string;id?:string}, capability: keyof MapInteractionRule) {
-  const local = target.kind === 'region' ? options?.regions :
+  const local = target.kind === 'region' ? options?.regions : target.kind==='marker' ? options?.markers :
+    target.kind==='annotation' ? options?.annotations :
     options?.layers && target.layerId !== undefined && Object.hasOwn(options.layers, target.layerId)
       ? options.layers[target.layerId] : undefined;
   const item=target.id!==undefined&&local?.items&&Object.hasOwn(local.items,target.id)
@@ -189,8 +196,40 @@ export function allows(options: MapInteractionOptions | undefined, target: Pick<
     options?.[capability] !== false && local?.[capability] !== false;
 }
 
+export interface NativeLabelAnnotation extends XY {
+  readonly kind:'label';
+  readonly id:string;
+  readonly text:string;
+  readonly target:Readonly<import('./studio.js').MapCaption['target']>;
+  readonly width:number;
+  readonly height:number;
+  readonly rotation:number;
+}
+
+type CaptionOptions=Pick<NativeMapData,'layerOrder'|'captions'|'labels'|'showLabels'>;
+
+/** Only Core placements which survived collision resolution can be activated. */
+export function annotations(frame:MapFrame,options?:CaptionOptions):NativeLabelAnnotation[] {
+  if(options?.showLabels===false||!options?.captions?.some(c=>c.interactive))return [];
+  const sources=new Map(options.captions.map(c=>[c.id,c]));
+  const labels=options.layerOrder
+    ? frame.stack.flatMap(({target:t})=>t.kind==='labels'||t.kind==='markers'?labelsFor(frame,options,t.kind):[])
+    : labelsFor(frame,options);
+  return labels.flatMap(({id,x,y,width,rich,rotation})=>{
+    const row=sources.get(id);
+    return row?.interactive?[Object.freeze({kind:'label' as const,id,text:row.text,x,y,width,height:rich?.height??16,
+      rotation:rotation??0,target:Object.freeze({...row.target})})]:[];
+  });
+}
+
+function containsLabel(point:XY,label:XY & {rotation?:number;width:number},height:number) {
+  const dx=point.x-label.x,dy=point.y-label.y,angle=(label.rotation??0)*Math.PI/180;
+  return Math.abs(dx*Math.cos(angle)+dy*Math.sin(angle))<=label.width/2 &&
+    Math.abs(dy*Math.cos(angle)-dx*Math.sin(angle))<=height/2;
+}
+
 export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:(pos:Position)=>number|undefined},
-    options?:Pick<NativeMapData,'sectors'|'trackRegions'|'layerOrder'|'captions'|'interaction'|'labels'>,
+    options?:CaptionOptions & Pick<NativeMapData,'sectors'|'trackRegions'|'interaction'>,
     capability:'hover'|'selection'='selection'): NativeMapTarget | undefined {
   const inset=mapInsetAt(frame,point.x,point.y);
   if(inset) {
@@ -204,20 +243,32 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
   const sector=options?.sectors && sectorAt(frame,point,options.sectors);
   const enabled=(id:string)=>allows(interaction,{kind:'region',id},capability);
   if(regions && sector!==undefined && enabled(sector)) return {kind:'region',id:sector};
-  if(options?.layerOrder || interaction?.layers) {
+  if(!options?.layerOrder) {
+    for(const label of annotations(frame,options).reverse()){
+      const target={kind:'annotation' as const,id:label.id};
+      if(containsLabel(point,label,label.height)&&allows(interaction,target,capability))return target;
+    }
+  }
+  if(frame.markers.length || options?.layerOrder || interaction?.layers) {
     for(const entry of [...frame.stack].reverse()){
       const t=entry.target;
       if ('layerId' in t && t.kind!=='raster' && !allows(interaction,{kind:t.kind,layerId:t.layerId},capability)) continue;
-      if((t.kind==='labels'||t.kind==='markers') && options?.captions?.length) {
+      if((t.kind==='labels'||t.kind==='markers') && options?.captions?.length && options.showLabels!==false && (options.layerOrder||interaction?.layers)) {
         for(const label of labelsFor(frame,options,t.kind).reverse()){
-          const dx=point.x-label.x,dy=point.y-label.y,angle=(label.rotation??0)*Math.PI/180;
-          const localX=dx*Math.cos(angle)+dy*Math.sin(angle);
-          const localY=dy*Math.cos(angle)-dx*Math.sin(angle);
-          const halfHeight='rich' in label&&label.rich?label.rich.height/2:8;
-          if(Math.abs(localX)>label.width/2||Math.abs(localY)>halfHeight)continue;
+          if(!containsLabel(point,label,label.rich?.height??16))continue;
           const row=options.captions.find(c=>c.id===label.id);
+          if(row?.interactive){
+            const target={kind:'annotation' as const,id:row.id};
+            if(options.layerOrder&&allows(interaction,target,capability))return target;
+            continue;
+          }
           if(row && (row.target.kind!=='region'||regions) && allows(interaction,row.target,capability))return row.target;
         }
+      }
+      if(t.kind==='markers' && frame.markers.length) {
+        const query=queryMapItems(frame,point.x,point.y,{kinds:['marker'],tolerance:0});
+        const hit=query.status==='ok' && query.value.items[0];
+        if(hit && allows(interaction,{kind:'marker',id:hit.id},capability))return {kind:'marker',id:hit.id};
       }
       if(t.kind==='source' && regions){
         const id=regionAt(frame,point);
@@ -259,11 +310,20 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
   return id===undefined||!enabled(id)?undefined:{kind:'region',id};
 }
 
-export function describe(frame: MapFrame, target: NativeMapTarget, path: readonly string[]): NativeMapSelection | undefined {
+export function describe(frame: MapFrame, target: NativeMapTarget, path: readonly string[],options?:CaptionOptions): NativeMapSelection | undefined {
+  if(target.kind==='annotation') {
+    if(target.viewId && target.viewId!=='main')return;
+    const annotation=annotations(frame,options).find(a=>a.id===target.id);
+    return annotation && {...target,annotation,name:annotation.text,value:null,path};
+  }
   if(target.viewId && target.viewId!=='main'){
     const view=getMapView(frame,target.viewId);
     if(!view||target.kind==='tile')return;
     frame=view;
+  }
+  if (target.kind==='marker') {
+    const marker=frame.markers.find(m=>m.id===target.id);
+    return marker && {...target,name:marker.name,value:marker.value??null,path};
   }
   if (target.kind==='tile') {
     const tile=getTilePoint(frame,target.layerId,target.id);
@@ -286,15 +346,16 @@ export function describe(frame: MapFrame, target: NativeMapTarget, path: readonl
   return {...target, name: r.name, value: r.value, path};
 }
 
-export function resolveReference(frame:MapFrame,reference:NativeItemReference,path:readonly string[]) {
+export function resolveReference(frame:MapFrame,reference:NativeItemReference,path:readonly string[],options?:CaptionOptions) {
   if(!reference || typeof reference.id!=='string')return;
   const {id,kind}=reference;
   const views=reference.viewId===undefined?['main',...frame.insets.map(i=>i.id)]:[reference.viewId];
   for(const viewId of views) {
     const view=getMapView(frame,viewId);
     if(!view)continue;
-    if(kind==='region') {
-      const item=describe(frame,{kind,id,viewId},path);
+    if(kind==='marker'||kind==='annotation'||kind==='region') {
+      if(kind==='marker'&&!view.markers.some(m=>m.id===id&&m.x>=0&&m.x<=view.width&&m.y>=0&&m.y<=view.height))continue;
+      const item=describe(frame,{kind,id,viewId},path,options);
       if(item)return item;
       continue;
     }
@@ -380,6 +441,13 @@ function foreground(frame: MapFrame, target?: NativeMapTarget, positions?: Reado
     for (const route of layer.routes) {
       parts.push(routeSvg(route, target?.kind === 'route' && target.layerId === layer.id && target.id === route.id,
         itemPaint(context,'route',layer.id,route.id,target)));
+    }
+  }
+  if(frame.markers.length && (!only || only.kind==='markers')) {
+    const d=pointSymbolPath('circle',7,0);
+    for(const marker of frame.markers) {
+      const active=target?.kind==='marker' && target.id===marker.id;
+      parts.push(`<path transform="translate(${marker.x},${marker.y})" d="${d}" fill="#164567" stroke="${active?'#f59e0b':'#ffffff'}" stroke-width="${active?3:1.5}"/>`);
     }
   }
   for (const layer of frame.pointLayers) {

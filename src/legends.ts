@@ -1,5 +1,6 @@
-import {describeBubbleScale,describeColorScale,type ColorScale,type MapFrame,type ResolvedMapColorAxis} from '@neural-maps/core';
-import type {NativeMapData} from './scene.js';
+import {paint} from './presentation.js';
+import {createColorScaleSampler,getAreaLayerCategories,getAreaLayerCategoryIndex,getPreparedRouteAvailability,getMapView,describeBubbleScale,describeColorScale,type ColorScale,type MapFrame,type ResolvedMapColorAxis} from '@neural-maps/core';
+import type {NativeMapData,NativeMapSelection} from './scene.js';
 
 export interface ColorLegendContext {
   readonly kind:'map'|'axis'|'area'|'tile'|'route'|'point'|'bubble';
@@ -18,9 +19,15 @@ export interface ColorLegendRule {
   readonly missingLabel?:string;
   readonly page?:number;
   readonly pageSize?:number;
+  readonly indicator?:boolean;
   readonly classToggle?:'disabled'|'automatic'|'controlled';
 }
 export interface ColorLegendOptions extends ColorLegendRule {
+  readonly maxLegends?:number;
+  readonly fontSize?:number;
+  readonly background?:string;
+  readonly textColor?:string;
+  readonly borderColor?:string;
   readonly regions?:ColorLegendRule|false;
   readonly layers?:Readonly<Record<string,ColorLegendRule|false>>;
   readonly axes?:Readonly<Record<string,ColorLegendRule|false>>;
@@ -46,6 +53,9 @@ export interface ColorLegendPanel extends ColorLegendPage {
   readonly mode:NonNullable<ColorLegendRule['classToggle']>;
   readonly hidden:readonly number[];
   readonly rows:readonly ColorLegendRow[];
+  readonly boxStyle?:{backgroundColor:string;borderColor:string;borderWidth:number};
+  readonly textStyle?:{color:string;fontSize:number};
+  readonly indicator?:(item:NativeMapSelection)=>{text:string;color:string;index?:number}|undefined;
 }
 
 type Source={context:ColorLegendContext;scale?:ColorScale;domain?:readonly [number,number];missing?:boolean};
@@ -83,7 +93,17 @@ export function colorPanels(frame:MapFrame,data:NativeMapData,hidden:readonly nu
   for(const layer of frame.routeLayers)if(layer.colorScale)
     sources.push({context:{kind:'route',layerId:layer.id,name:layer.name},scale:layer.colorScale,domain:layer.colorDomain});
 
+  const max=rules.maxLegends??Infinity;
+  if(rules.maxLegends!==undefined && (!Number.isSafeInteger(max)||max<1))
+    throw new RangeError('Expected a positive legend count.');
+  const fontSize=rules.fontSize??15;
+  if(!Number.isFinite(fontSize)||fontSize<1||fontSize>128)throw new RangeError('Expected legend text size of 1–128.');
+  const textStyle=rules.fontSize!==undefined||rules.textColor!==undefined
+    ?{color:paint(rules.textColor,'#16344a'),fontSize}:undefined;
+  const boxStyle=rules.background!==undefined||rules.borderColor!==undefined
+    ?{backgroundColor:paint(rules.background,'transparent'),borderColor:paint(rules.borderColor,'transparent'),borderWidth:rules.borderColor?1:0}:undefined;
   for(const {context,domain,scale,missing} of sources) {
+    if(panels.length>=max)break;
     const {layerId,axis,kind}=context;
     if(layerId && grouped.has(layerId))continue;
     const override=axis?own(rules.axes,axis.id):layerId?own(rules.layers,layerId):rules.regions;
@@ -115,7 +135,39 @@ export function colorPanels(frame:MapFrame,data:NativeMapData,hidden:readonly nu
     if(!rows.length)continue;
     const testId=axis?'map-axis-'+axis.id:!layerId?'map-legend':
       (kind==='point'||kind==='bubble'?'map-colors-':'map-scale-')+layerId;
-    panels.push({id,context:Object.freeze(context),page,pageCount,classCount,hidden:excluded,
+    // Sample the renderer's scale, never interpolate between the displayed ticks.
+    const sampler=rule.indicator?createColorScaleSampler(scale,domain??[]):undefined;
+    const indicator=sampler?.status==='ok'?(item:NativeMapSelection)=>{
+      if(item.kind==='annotation'||item.kind==='marker'||item.memberIds)return;
+      if(item.kind==='region'?!members.regions:!members.layers.includes(item.layerId))return;
+      const view=getMapView(frame,item.viewId??'main');
+      if(!view)return;
+      let value=item.value;
+      let label:string|undefined;
+      if(item.kind==='point'||item.kind==='route'){
+        const layer=(item.kind==='point'?view.pointLayers:view.routeLayers).find(l=>l.id===item.layerId);
+        if(!layer?.colorScale)return;
+        if(layer.colorKey==='colorValue')value=item.colorValue??null;
+        else if(item.kind==='route'){
+          const source=data.routeLayers?.find(l=>l.id===item.layerId);
+          if(source && getPreparedRouteAvailability(source,item.id)!=='value')return;
+        }
+      } else if(item.kind==='area') {
+        const source=data.areaLayers?.find(l=>l.id===item.layerId);
+        const categories=source&&getAreaLayerCategories(source);
+        if(source&&categories) {
+          value=getAreaLayerCategoryIndex(source,item.id)??null;
+          if(value!==null)label=categories.categories[value]?.value;
+        }
+      }
+      if(value==null)return;
+      const sample=sampler.value.sample(value);
+      if(sample.status!=='ok'||sample.value.availability!=='value')return;
+      const {classIndex:index,color}=sample.value;
+      if(index!==undefined&&!rows.some(row=>row.index===index&&!row.hidden))return;
+      return {color,index,text:label??number(value)};
+    }:undefined;
+    panels.push({id,boxStyle,textStyle,indicator,context:Object.freeze(context),page,pageCount,classCount,hidden:excluded,
       testId,key:axis?'axis-'+axis.id:layerId?kind+'-'+layerId:'regions',vertical:rule.orientation==='vertical',
       title:rule.title??context.name,mode:rule.classToggle??(kind==='map'?'automatic':'disabled'),rows});
   }

@@ -39,6 +39,8 @@ export function highlightSvg(frame:MapFrame,items?:readonly Highlight[]) {
 
 export interface MapCaption {
   id:string;
+  /** Give this visible caption an independent selection identity. */
+  interactive?:boolean;
   /** Place this caption in the Core markers slot instead of labels. */
   marker?:boolean;
   target:Extract<Highlight,{kind:'region'|'point'}>;

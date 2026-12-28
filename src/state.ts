@@ -32,7 +32,7 @@ export interface ClassVisibility {
 }
 
 export function dataChanges(before:NativeMapData,after:NativeMapData){
-  const fields={map:'map',measurements:'data',points:'pointLayers',routes:'routeLayers',
+  const fields={map:'map',measurements:'data',markers:'markers',captions:'captions',points:'pointLayers',routes:'routeLayers',
     areas:'areaLayers',tiles:'tileLayers',raster:'raster'} as const;
   const keys=Object.keys(fields) as (keyof typeof fields)[];
   return Object.freeze(keys.filter(k=>before[fields[k]]!==after[fields[k]]));
@@ -121,8 +121,8 @@ function refresh(data:NativeMapData,old:Level,size?:Size) {
     view.camera=retainCamera(from.value,to.value)??view.camera;
   if(target) {
     const next=viewport(to,data.camera??view.camera);
-    const before=from.status==='ok' && describe(from.value,target,old.path);
-    const after=next.status==='ok' && describe(next.value,target,old.path);
+    const before=from.status==='ok' && describe(from.value,target,old.path,old.data);
+    const after=next.status==='ok' && describe(next.value,target,old.path,data);
     // A grid cell may keep its identifier after its membership changes.
     view.selected=before && after && sameMembers(before.memberIds,after.memberIds) ? target : undefined;
   }

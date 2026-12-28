@@ -191,3 +191,22 @@ test('color scales reject non-text labels and preserve zero as a valid page',()=
   const first=panels({...data,formatValue:String,colorLegend:{tickCount:3,formatValue:n=>n+' %'}});
   assert.equal(first[0].rows[0].text,'0 %');
 });
+
+test('native value indicator samples the right scale, class page and override',()=>{
+  const d={...model,colorLegend:{indicator:true,pageSize:2,formatValue:n=>n+' m',fontSize:18,
+    background:'#ffffff',textColor:'#164567',borderColor:'#345678',layers:{cells:{indicator:false}}}};
+  const [panel,other]=panels(d);
+  const item={kind:'region',id:'0',name:'Center',value:15,path:[]};
+  assert.deepEqual(panel.indicator(item),{text:'15 m',color:'#123456',index:0});
+  assert.equal(panel.textStyle.fontSize,18);
+  assert.equal(panel.boxStyle.borderColor,'#345678');
+  assert.equal(other.indicator,undefined);
+  for(const change of [{value:null},{value:81},{kind:'marker'},{kind:'annotation'},{kind:'point',layerId:'cells'}])
+    assert.equal(panel.indicator({...item,...change}),undefined);
+  assert.equal(panels({...d,hiddenColorClasses:{regions:[0]}})[0].indicator(item),undefined);
+  const gradient=panels({...data,colorLegend:{indicator:true}})[0].indicator({...item,value:0});
+  assert.equal(gradient.text,'0');
+  assert.equal(gradient.color,'#123456');
+  assert.equal(panels({...model,colorLegend:{maxLegends:1}}).length,1);
+  assert.throws(()=>panels({...model,colorLegend:{maxLegends:0}}),RangeError);
+});

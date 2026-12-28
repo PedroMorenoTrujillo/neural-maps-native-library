@@ -793,3 +793,50 @@ test('globe runs retain all visible vertices and never stroke the synthetic hori
     }
   }
 });
+
+import {annotations} from '../dist/scene.js';
+import {sharedTooltip} from '../dist/tooltip.js';
+
+
+test('Core markers retain their kind, stack and anchor across resize, zoom and rotation',()=>{
+  const target={kind:'marker',id:'east'};
+  const points=ok(preparePointLayer([{id:'east',coordinate:[4,0]}],{id:'ports',radius:8}));
+  const d={...data,layerOrder:[{target:{kind:'markers'},zIndex:1}],pointLayers:[points],markers:[{id:'east',name:'Buoy',coordinate:[4,0],value:0}]};
+  for(const [w,h,roll] of [[360,240,0],[280,430,23]]){
+    const base=ok(layout(d,w,h,roll));
+    const f=ok(viewport({status:'ok',value:base},zoom(base,1.3,point(base,4,0))));
+    const anchor=point(f,4,0);
+    assert.deepEqual(targetAt(f,anchor,undefined,d),target);
+    assert.equal(describe(f,target,[]).value,0);
+    assert.equal(resolveReference(f,target,[]).name,'Buoy');
+    const tip=tipAnchor(f,target,'point');
+    assert.ok(Math.hypot(tip.x-anchor.x,tip.y-anchor.y)<1e-8);
+    assert.match(renderMapSvg(f,target,d),/fill="#164567" stroke="#f59e0b"/);
+    assert.notEqual(targetAt(f,{x:anchor.x+7.1,y:anchor.y},undefined,d)?.kind,'marker');
+    const interaction={markers:{items:{east:{selection:false,tooltip:false}}}};
+    assert.equal(targetAt(f,anchor,undefined,{...d,interaction}).kind,'point');
+    assert.equal(targetAt(f,anchor,undefined,{...d,interaction},'hover').kind,'marker');
+    assert.ok(!sharedTooltip(f,anchor,{},interaction).items.some(i=>i.kind==='marker'));
+    assert.equal(sharedTooltip(f,anchor,{maxItems:1},interaction).items[0].kind,'point');
+    assert.equal(targetAt(f,point(f,-5,0),undefined,d),undefined);
+  }
+  const behind={...d,layerOrder:undefined};
+  assert.equal(targetAt(ok(layout(behind,360,240,0)),point(frame,4,0),undefined,behind).kind,'point');
+});
+
+test('only visible, interactive labels activate, with rotated bounds and stable identity',()=>{
+  const target={kind:'annotation',id:'east'};
+  const caption={id:'east',interactive:true,text:'East port',target:{kind:'region',id:'east'},rotation:90};
+  const d={...data,captions:[caption]};
+  const [a]=annotations(frame,d);
+  assert.deepEqual(targetAt(frame,{x:a.x,y:a.y+15},undefined,d),target);
+  assert.notEqual(targetAt(frame,{x:a.x+15,y:a.y},undefined,d)?.kind,'annotation');
+  const selected=resolveReference(frame,target,[],d);
+  assert.deepEqual(selected.annotation.target,caption.target);
+  assert.ok(Object.isFrozen(selected.annotation));
+  assert.deepEqual(tipAnchor(frame,selected,'point'),{x:a.x,y:a.y});
+  assert.equal(resolveReference(frame,target,[],{...d,showLabels:false}),undefined);
+  assert.notEqual(targetAt(frame,a,undefined,{...d,interaction:{annotations:{selection:false}}})?.kind,'annotation');
+  assert.equal(describe(frame,target,[],{captions:[{...caption,interactive:false}]}),undefined);
+  assert.equal(describe(frame,target,[],{captions:[{...caption,text:'Updated'}]}).name,'Updated');
+});
