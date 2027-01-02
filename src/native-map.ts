@@ -34,7 +34,7 @@ import {
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
-import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type NativeMapSnapshot, type ClassVisibility} from './state.js';
+import {dataChanges,NativeEvents, updateLevels,bindRootModel,type RootBindings, type Level, type NativeMapEventDetail, type NativeMapSnapshot, type ClassVisibility} from './state.js';
 
 let gradientId=0;
 const previousArrowSvg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M13 8H3m0 0 4-4M3 8l4 4" stroke="#16344a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -681,9 +681,21 @@ export class NativeMap {
     if (override !== undefined && Number.isFinite(override)) return Math.max(120, override);
     return Math.max(232, Math.min(420, Math.round((this.size()?.width ?? 368)*0.75)));
   });
+  private rootBindingsSnapshot?:RootBindings;
+  private rootBindings():RootBindings {
+    return {regionData:this.regionData(),routeLayers:this.routeLayers(),pointLayers:this.pointLayers(),areaLayers:this.areaLayers()};
+  }
   private readonly levels = linkedSignal<NativeMapData,Level[]>({
     source:this.data,
-    computation:(data,previous)=>updateLevels(data,previous?.value,untracked(this.size)),
+    computation:(data,previous)=>{
+      // Binding updates repaint the root without invalidating the drill stack.
+      // Read them only during a raw model refresh; the prior snapshot comes
+      // from the last effective root model, before simultaneous prop changes.
+      const after=untracked(()=>this.rootBindings()),before=this.rootBindingsSnapshot??after;
+      const levels=updateLevels(data,previous?.value,untracked(this.size),{before,after});
+      this.rootBindingsSnapshot=after;
+      return levels;
+    },
   });
   protected readonly level = computed(() => this.levels().at(-1)!);
   protected readonly source = computed(() => this.level().data);
@@ -695,16 +707,13 @@ export class NativeMap {
   private readonly hiddenLayers = computed(() => this.level().view.hiddenLayers);
   private readonly layerMasks=computed(()=>this.level().view.layerMasks);
   private readonly model = computed(() => {
-    const source=this.source();
-    const rows=this.atRoot() ? this.regionData() : undefined;
-    const routes=this.atRoot() ? this.routeLayers() : undefined;
-    const areas=this.atRoot()?this.areaLayers():undefined;
-    const points=this.atRoot() ? this.pointLayers() : undefined;
+    const source=this.source(),bindings=this.atRoot()?this.rootBindings():undefined;
+    if(bindings)this.rootBindingsSnapshot=bindings;
+    const effective=bindRootModel(source,bindings);
     const globeCenter=this.center();
     const hiddenLayers=this.hiddenLayers();
-    if (!rows && !routes && !points && !globeCenter && !areas && hiddenLayers===source.hiddenLayers && this.layerMasks()===source.hiddenColorClasses?.layers) return source;
-    return {...source,globeCenter,hiddenLayers,hiddenColorClasses:{...source.hiddenColorClasses,layers:this.layerMasks()},data:rows ?? source.data,routeLayers:routes ?? source.routeLayers,
-      pointLayers:points ?? source.pointLayers,areaLayers:areas??source.areaLayers};
+    if (effective===source && !globeCenter && hiddenLayers===source.hiddenLayers && this.layerMasks()===source.hiddenColorClasses?.layers) return source;
+    return {...effective,globeCenter,hiddenLayers,hiddenColorClasses:{...source.hiddenColorClasses,layers:this.layerMasks()}};
   });
   protected readonly credits = computed(() => {
     const data=this.model();

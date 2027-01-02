@@ -67,8 +67,23 @@ export function retainCamera(before: MapFrame, next: MapFrame) {
   return planned.status==='ok' ? planned.value : undefined;
 }
 
+/** Root-only live input overrides. Keep the public raw Level.data model unchanged. */
+export interface RootBindings {
+  regionData?:NativeMapData['data'];
+  routeLayers?:NativeMapData['routeLayers'];
+  pointLayers?:NativeMapData['pointLayers'];
+  areaLayers?:NativeMapData['areaLayers'];
+}
+export function bindRootModel(data:NativeMapData,bindings?:RootBindings):NativeMapData {
+  if(!bindings || (bindings.regionData===undefined&&bindings.routeLayers===undefined&&
+    bindings.pointLayers===undefined&&bindings.areaLayers===undefined))return data;
+  return {...data,data:bindings.regionData??data.data,routeLayers:bindings.routeLayers??data.routeLayers,
+    pointLayers:bindings.pointLayers??data.pointLayers,areaLayers:bindings.areaLayers??data.areaLayers};
+}
+
 // Retain geographic intent when projection or extent changes, not stale pixels.
-export function updateLevels(data: NativeMapData, previous?: Level[], size?: Size): Level[] {
+export function updateLevels(data: NativeMapData, previous?: Level[], size?: Size,
+    root?:{before?:RootBindings;after?:RootBindings}): Level[] {
   if(!previous?.length || !data.preserveViewOnUpdate || data.map.coordinateSpace!==previous[0].data.map.coordinateSpace)
     return [{data,path:[],view:home(data)}];
   const next:Level[]=[];
@@ -79,7 +94,12 @@ export function updateLevels(data: NativeMapData, previous?: Level[], size?: Siz
       if(!child || child.map.coordinateSpace!==old.data.map.coordinateSpace)break;
       current=child;
     }
-    next.push({data:current,path:old.path,view:refresh(current,old,size)});
+    // Bound root series may include layer IDs absent from the source model.
+    // Reconstruct from the last effective root and the new live bindings; do
+    // not write either transient model into the drill stack or child levels.
+    const prior=old.path.length?old.data:bindRootModel(old.data,root?.before);
+    const effective=old.path.length?current:bindRootModel(current,root?.after);
+    next.push({data:current,path:old.path,view:refresh(effective,prior===old.data?old:{...old,data:prior},size)});
   }
   return next;
 }

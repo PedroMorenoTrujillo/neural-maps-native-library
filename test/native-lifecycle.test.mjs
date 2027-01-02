@@ -796,3 +796,58 @@ test('tooltip binding retains active drill formatter, selection, camera and acti
     input('tooltipOptions',undefined);tick();assert.equal(map.tipText().text,'child formatter');assert.equal(map.getFrame(),frame);
   }finally{destroy();}
 });
+
+test('preserve refresh uses live root bindings when hidden dynamic layers are re-enabled',()=>{
+  const {map,data,input,tick,destroy}=fixture();
+  const bound=(x)=>{
+    const routes=prepareRouteLayer([{id:'moving',coordinates:[[1,1],[x,2]]}],{id:'bound-route',affectsMapView:false});
+    const points=preparePointLayer([{id:'cursor',coordinate:[x,2]}],{id:'bound-point',affectsMapView:false});
+    assert.equal(routes.status,'ok');assert.equal(points.status,'ok');input('routeLayers',[routes.value]);input('pointLayers',[points.value]);
+  };
+  try{
+    const hidden={...data,preserveViewOnUpdate:true,hiddenLayers:['bound-route','bound-point'],navigation:{transitionDuration:0}};
+    bound(2);input('data',hidden);tick();assert.ok(map.getFrame());
+    map.setCamera({zoom:2,panX:12,panY:6});map.select('a');tick();const camera=map.getFrame().camera;
+    bound(3);tick();assert.deepEqual(map.getFrame().camera,camera);
+    const visible={...hidden,hiddenLayers:[]};input('data',visible);tick();
+    assert.ok(map.getFrame());assert.deepEqual(map.getFrame().camera,camera);assert.equal(map.captureState().selection.id,'a');
+    assert.ok(map.getFrame().routeLayers.find(layer=>layer.id==='bound-route')?.routes.length);
+    assert.ok(map.getFrame().pointLayers.find(layer=>layer.id==='bound-point')?.points.length);
+    map.selectTarget({kind:'point',layerId:'bound-point',id:'cursor'});tick();
+    input('data',{...visible,title:'Updated'});tick();assert.equal(map.captureState().selection.id,'cursor');assert.deepEqual(map.getFrame().camera,camera);
+    assert.equal(map.setLayerVisibility('bound-route',false).status,'ok');tick();
+    input('data',{...visible,title:'Still hidden'});tick();assert.ok(map.captureState().hiddenLayers.includes('bound-route'));assert.deepEqual(map.getFrame().camera,camera);
+  }finally{destroy();}
+});
+
+test('preserve refresh captures prior bound extent before simultaneous root model and bindings update',async()=>{
+  const {pixelToSourceCoordinate}=await import('@neural-maps/core');const {map,data,input,tick,destroy}=fixture();
+  const layer=(x,y)=>{const r=prepareRouteLayer([{id:'moving',coordinates:[[-x,-y],[x,y]]}],{id:'extent',affectsMapView:true});assert.equal(r.status,'ok');return r.value};
+  const center=()=>{const f=map.getFrame();return pixelToSourceCoordinate(f,f.width/2,f.height/2,'main')};
+  const base={...data,preserveViewOnUpdate:true};
+  try{
+    input('routeLayers',[layer(14,4)]);input('data',base);tick();map.setCamera({zoom:3,panX:21,panY:-9});map.select('a');tick();
+    const before=center();assert.ok(before);
+    input('routeLayers',[layer(40,12)]);input('data',{...base,title:'New extent'});tick();
+    const after=center();assert.ok(after);assert.equal(map.getFrame().camera.zoom,3);
+    assert.ok(Math.hypot(after[0]-before[0],after[1]-before[1])<1e-5,JSON.stringify({before,after}));assert.equal(map.captureState().selection.id,'a');
+  }finally{destroy();}
+});
+
+test('preserve refresh retains drill levels without applying root area and value bindings to the child',async()=>{
+  const {prepareAreaLayer}=await import('@neural-maps/core');const {map,data,input,tick,destroy}=fixture();
+  const area=prepareAreaLayer(data.map,{id:'bound-zone',affectsMapView:false});assert.equal(area.status,'ok');
+  const child={...data,title:'Child'},root={...data,preserveViewOnUpdate:true,children:new Map([['a',child]]),navigation:{transitionDuration:0}};
+  try{
+    input('areaLayers',[area.value]);input('regionData',[{featureId:'a',value:99},{featureId:'b',value:88}]);input('data',root);tick();
+    map.setCamera({zoom:2,panX:8,panY:3});map.select('a');tick();const rootCamera=map.getFrame().camera;
+    assert.equal(getMapFeature(map.getFrame(),'a').value,99);map.enter();tick();
+    assert.equal(map.getFrame().areaLayers.length,0);assert.equal(getMapFeature(map.getFrame(),'a').value,1);
+    map.setCamera({zoom:3,panX:4,panY:5});map.select('b');tick();const childCamera=map.getFrame().camera;
+    const hidden={...root,hiddenLayers:['bound-zone']};input('regionData',[{featureId:'a',value:77},{featureId:'b',value:66}]);input('data',hidden);tick();
+    assert.deepEqual(map.captureState().path,['a']);assert.deepEqual(map.getFrame().camera,childCamera);assert.equal(map.captureState().selection.id,'b');
+    assert.equal(map.getFrame().areaLayers.length,0);assert.equal(getMapFeature(map.getFrame(),'a').value,1);
+    map.back();tick();assert.deepEqual(map.captureState().path,[]);assert.deepEqual(map.getFrame().camera,rootCamera);assert.equal(getMapFeature(map.getFrame(),'a').value,77);
+    input('data',{...hidden,hiddenLayers:[]});tick();assert.deepEqual(map.getFrame().camera,rootCamera);assert.ok(map.getFrame().areaLayers.find(layer=>layer.id==='bound-zone'));
+  }finally{destroy();}
+});
