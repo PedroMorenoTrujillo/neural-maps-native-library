@@ -39,6 +39,12 @@ export interface NativeTooltipOptions extends NativeTooltipRule, NativeTooltipPo
   layers?:Readonly<Record<string,NativeTooltipRule>>;
 }
 
+/** Identify a selected item across equivalent data refreshes, not camera frames. */
+export function tooltipSelectionKey(item:NativeMapSelection):string {
+  return JSON.stringify([item.path,item.kind,item.id,item.viewId??'main',
+    'layerId' in item?item.layerId??null:null]);
+}
+
 export function tooltipStyle(options?:NativeTooltipOptions) {
   const width=options?.maxWidth;
   return {color:paint(options?.color,'#ffffff'),backgroundColor:paint(options?.background,'#123249'),

@@ -1,3 +1,4 @@
+import {turnFractions} from './turn-fractions.js';
 import {getMapFeature,getMapPoint,getMapRoute,layoutLabels,pixelToLonLat,
   type MapFrame,type Position,type XY} from '@neural-maps/core';
 import {routeSvg} from './routes.js';
@@ -11,9 +12,15 @@ export interface PointDrag {
   phase:'move'|'commit'|'cancel';
 }
 
+// Geometry can extend beyond the clipped SVG after pan or zoom. Ignore
+// out-of-bounds releases before testing any decoration or projected shape.
+export function insideViewport(frame:MapFrame,point:XY) {
+  return Number.isFinite(point.x) && Number.isFinite(point.y) &&
+    point.x>=0 && point.x<=frame.width && point.y>=0 && point.y<=frame.height;
+}
+
 export function dragCoordinate(frame:MapFrame,point:XY):Position|undefined {
-  if(!Number.isFinite(point.x)||!Number.isFinite(point.y)||point.x<0||point.y<0||
-    point.x>frame.width||point.y>frame.height) return;
+  if(!insideViewport(frame,point))return;
   const pos=pixelToLonLat(frame,point.x,point.y);
   if(pos && Math.abs(pos[0])<=180 && Math.abs(pos[1])<=90) return pos;
 }
@@ -141,12 +148,12 @@ function charts(frame:MapFrame,rows:readonly RegionChart[]) {
     const inner=Number.isFinite(row.hole)?Math.max(0,Math.min(.9,row.hole!))*radius:0;
     const x=f.anchor.x+frame.width*row.offset.x,y=f.anchor.y+frame.height*row.offset.y;
     const parts=row.parts.filter(p=>p.value>0&&Number.isFinite(p.value)&&/^#[a-f0-9]{6}$/i.test(p.color));
-    const total=parts.reduce((sum,p)=>sum+p.value,0);
-    if(!total || !Number.isFinite(total)) return [];
+    if(!parts.length)return [];
+    const fractions=turnFractions(parts,p=>p.value);
     let angle=0;
-    const slices=parts.flatMap(part=>{
+    const slices=parts.flatMap((part,index)=>{
       const start=angle;
-      angle+=tau*(part.value/total);
+      angle+=tau*fractions[index];
       const end=angle;
       const children=part.children??[];
       const valid=children.length>0 && children.every(c=>Number.isFinite(c.value)&&c.value>0&&/^#[a-f0-9]{6}$/i.test(c.color))
@@ -166,6 +173,7 @@ function charts(frame:MapFrame,rows:readonly RegionChart[]) {
 }
 
 export function chartAt(frame:MapFrame,point:XY,rows:readonly RegionChart[]=[]):ChartHit|undefined {
+  if(!insideViewport(frame,point))return;
   for(const c of charts(frame,rows).reverse()){
     const dx=point.x-c.x,dy=point.y-c.y,d=Math.hypot(dx,dy);
     if(d<c.inner || d>c.radius) continue;

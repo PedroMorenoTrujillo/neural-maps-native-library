@@ -117,7 +117,13 @@ function refresh(data:NativeMapData,old:Level,size?:Size) {
   const plan=(d:NativeMapData,v:ViewState)=>layout({...d,hiddenLayers:v.hiddenLayers,hiddenColorClasses:{...d.hiddenColorClasses,layers:v.layerMasks},
     globeCenter:v.center??d.globeCenter},size.width,size.height,v.roll,v.hidden);
   const from=viewport(plan(old.data,old.view),old.data.camera??old.view.camera);
-  const to=plan(data,view);
+  let to=plan(data,view);
+  // A roll supported by the old geometry may put a new polygon on a pole.
+  // Discard only the inherited angle, never replace an explicit input.
+  if(to.status==='invalid'&&to.diagnostic.code==='UNSUPPORTED_ROTATED_GEOMETRY'&&view.roll!==home(data).roll){
+    view.roll=home(data).roll;
+    to=plan(data,view);
+  }
   if (from.status==='ok' && to.status==='ok' && !data.camera) {
     // Recentring on the old geography would undo a new explicit globe position.
     const reoriented=data.projection==='orthographic'&&old.data.projection===data.projection&&

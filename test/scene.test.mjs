@@ -196,9 +196,44 @@ test('line labels use the projected tangent, escape XML and hide duplicates',()=
   const labels=lineLabels(scene);
   assert.equal(labels.length,1);
   assert.ok(Math.abs(labels[0].rotation)<90);
-  assert.equal(targetAt(scene,labels[0]).kind,'route');
+  assert.equal(targetAt(scene,labels[0].sourceAnchor).kind,'route');
+  assert.ok(Math.hypot(labels[0].x-labels[0].sourceAnchor.x,labels[0].y-labels[0].sourceAnchor.y)>8);
   assert.match(renderMapSvg(scene,undefined,{lineLabels:true}),/&lt;Pass&gt; &amp; East/);
   assert.doesNotMatch(renderMapSvg(scene),/<text/);
+});
+
+test('short-route captions clear the complete visible stroke at mobile, tablet and desktop zooms',()=>{
+  const routes=ok(prepareRouteLayer([
+    {id:'short',name:'Long Atlantic route',coordinates:[[-2,0],[-.5,.15],[1,0]]},
+    {id:'near',name:'Nearby route',coordinates:[[-2,.8],[-.5,1],[1,.8]]},
+  ],{id:'paths',width:3,color:'#13497b'}));
+  for(const [width,height] of [[180,140],[320,240],[768,360]])for(const zoom of [1,2,4]){
+    const initial=ok(layout({...data,projection:'equirectangular',routeLayers:[routes]},width,height,0));
+    const scene=ok(viewport({status:'ok',value:initial},{zoom,panX:0,panY:0}));
+    const labels=lineLabels(scene);
+    assert.ok(labels.length>=1,`${width} × ${height} zoom ${zoom}`);
+    assert.equal(new Set(labels.map(label=>label.id)).size,labels.length);
+    for(const label of labels){
+      const [,id]=JSON.parse(label.id),route=scene.routeLayers[0].routes.find(route=>route.id===id);
+      assert.ok(route);
+      const angle=label.rotation*Math.PI/180,cos=Math.cos(angle),sin=Math.sin(angle);
+      const w=label.width/2,h=label.lineHeight/2,extentX=Math.abs(cos)*w+Math.abs(sin)*h,extentY=Math.abs(sin)*w+Math.abs(cos)*h;
+      assert.ok(label.x-extentX>=-1e-8&&label.x+extentX<=width+1e-8&&label.y-extentY>=-1e-8&&label.y+extentY<=height+1e-8);
+      assert.ok(Math.hypot(label.x-label.sourceAnchor.x,label.y-label.sourceAnchor.y)>8);
+      // Sample all visible route segments densely in the rotated caption's
+      // coordinates. The background and stroke radius must be disjoint.
+      for(const line of route.lines)for(let i=1;i<line.length;i++){
+        const a=line[i-1],b=line[i],steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)));
+        for(let j=0;j<=steps;j++){
+          const x=a.x+(b.x-a.x)*j/steps,y=a.y+(b.y-a.y)*j/steps;
+          if(x<0||x>width||y<0||y>height)continue;
+          const dx=x-label.x,dy=y-label.y;
+          assert.ok(Math.abs(dx*cos+dy*sin)>w+route.width/2||Math.abs(-dx*sin+dy*cos)>h+route.width/2,
+            `Caption overlaps route ${id} at ${width} × ${height} zoom ${zoom}`);
+        }
+      }
+    }
+  }
 });
 
 test('split interpolation tracks original members, not recycled grid IDs',()=>{
@@ -896,4 +931,70 @@ test('inset drag uses plot pixels for anchor offsets and local pixels for shape 
       assert.equal(proposeAnnotationEdit(board,item,target,{x:-500,y:-500}).diagnostic.code,'ANNOTATION_EDIT_OUTSIDE_VIEW');
     }
   }
+});
+
+test('sector and chart proportions stay finite at both limits of numeric weights',()=>{
+  const globe=ok(layout({...data,projection:'orthographic',globeCenter:[4,0]},360,240,0));
+  const {offsetX:x,offsetY:y,scale}=globe.transform;
+  const anchor=getMapFeature(frame,'east').anchor;
+  for(const weight of [Number.MAX_VALUE, Number.MIN_VALUE, 1]){
+    const sectors=[weight,weight,NaN,Infinity,-1,0].map((w,i)=>({id:String(i),weight:w,radius:1.6,color:'#118899'}));
+    assert.doesNotMatch(renderMapSvg(globe,undefined,{sectors}),/NaN|Infinity/);
+    const charts=[{id:'east',radius:18,hole:0,offset:{x:0,y:0},
+      parts:sectors.map(({weight:value,id,color})=>({value,id,color}))}];
+    assert.match(chartSvg(frame,charts),/<path/);
+    for(const dir of [1,-1]){
+      const id=dir===1?'0':'1';
+      assert.equal(targetAt(globe,{x:x+dir*1.25*scale,y},undefined,{sectors})?.id,id);
+      assert.equal(chartAt(frame,{x:anchor.x+dir*10,y:anchor.y},charts)?.partId,id);
+    }
+  }
+});
+
+test('the same mainland and island keep their hit areas around a hole, after resize, zoom and roll',()=>{
+  for(const [w,h,roll] of [[320,240,0],[650,268,22],[268,520,-26]]){
+    const base=layout({...data,projection:'equirectangular'},w,h,roll);
+    for(const f of [ok(base),ok(viewport(base,zoom(ok(base),1.04)))]){
+      for(const [lon,id] of [[-9,'west'],[-7.01,'west'],[-6.99,undefined],[-5,undefined],[.5,undefined],[4,'east'],[9,'east']]){
+        assert.equal(targetAt(f,point(f,lon,0))?.id,id,w+' @ '+lon);
+      }
+    }
+  }
+});
+
+test('antimeridian neighbors stay independently selectable across equivalent globe longitudes',()=>{
+  const islands=ok(prepareMap({type:'FeatureCollection',features:[175,-175].map(lon=>({
+    type:'Feature',id:String(lon),properties:{name:String(lon)},
+    geometry:{type:'Polygon',coordinates:[ring(lon-2,-4,lon+2,4)]}
+  }))},{source:{title:'Synthetic',url:'https://example.org/',version:'1',license:'MIT',attribution:'Test'}}));
+  for(const lon of [179,-179,181,-181]){
+    const scene=ok(layout({...data,map:islands,data:[],title:'Dateline',projection:'orthographic',globeCenter:[lon,0]},320,260,32));
+    assert.doesNotMatch(renderMapSvg(scene),/NaN|Infinity/);
+    for(const x of [175,-175])assert.equal(targetAt(scene,point(scene,x,0))?.id,String(x));
+    assert.equal(targetAt(scene,point(scene,180,0)),undefined);
+  }
+});
+
+test('zoomed globe sectors outside the clipped plot do not receive presses or hover',()=>{
+  const model={...data,projection:'orthographic',globeCenter:[4,0],
+    sectors:[{id:'east',weight:1,radius:1.6,color:'#118899'}]};
+  const base=ok(layout(model,320,240,0));
+  const f=ok(viewport({status:'ok',value:base},zoom(base,4)));
+  const p={x:f.transform.offsetX+1.25*f.transform.scale,y:f.transform.offsetY};
+  assert.ok(p.x>f.width);
+  for(const capability of ['hover','selection']){
+    assert.equal(targetAt(f,p,undefined,model,capability),undefined);
+    assert.equal(targetAt(base,{x:base.transform.offsetX+1.25*base.transform.scale,
+      y:base.transform.offsetY},undefined,model,capability)?.id,'east');
+  }
+});
+
+test('chart hits stop at the SVG clip even when a ring crosses the viewport edge',()=>{
+  const frame=ok(layout(data,320,240,0));
+  const {x,y}=getMapFeature(frame,'east').anchor;
+  const charts=[{id:'east',radius:18,hole:.5,offset:{x:(frame.width-x)/frame.width,y:0},
+    parts:[{id:'slice',value:1,color:'#118899'}]}];
+  assert.equal(chartAt(frame,{x:frame.width-13,y},charts)?.partId,'slice');
+  assert.equal(chartAt(frame,{x:frame.width+13,y},charts),undefined);
+  assert.equal(chartAt(frame,{x:frame.width,y},charts),undefined);
 });

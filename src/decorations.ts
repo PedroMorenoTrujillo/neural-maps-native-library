@@ -1,5 +1,6 @@
+import {constrainPan,type NativeNavigation} from "./navigation.js";
 import {mapCaptions,type MapCaption,type RegionChart,type Highlight} from './studio.js';
-import {getTilePoint, isPreparedPointImage, layoutLabels, type MapFrame, type PreparedPointImage, type XY} from '@neural-maps/core';
+import {getTilePoint, isPreparedPointImage, layoutLabels, estimateLabelWidth, type MapFrame, type PreparedPointImage, type XY} from '@neural-maps/core';
 
 export interface MapDecorations {
   labels?:import('./studio.js').NativeLabelOptions;
@@ -50,8 +51,25 @@ function span(a: XY, b: XY, frame: MapFrame) {
   return {x:a.x+lo*dx,y:a.y+lo*dy,dx:dx*(hi-lo),dy:dy*(hi-lo),length:Math.hypot(dx,dy)*(hi-lo)};
 }
 
+// Test a visible line span against a rotated caption rectangle in its local
+// coordinates. Expand by the stroke radius so neither its interior nor its
+// visible outline is hidden beneath the caption background.
+type VisibleSpan=NonNullable<ReturnType<typeof span>>;
+function spanMeetsCaption(s:VisibleSpan,center:XY,cos:number,sin:number,halfWidth:number,halfHeight:number) {
+  const x=s.x-center.x,y=s.y-center.y;
+  let lo=0,hi=1;
+  for(const [p,d,half] of [[x*cos+y*sin,s.dx*cos+s.dy*sin,halfWidth],[-x*sin+y*cos,-s.dx*sin+s.dy*cos,halfHeight]]){
+    if(!d){if(Math.abs(p)>half)return false;continue;}
+    const a=(-half-p)/d,b=(half-p)/d;
+    lo=Math.max(lo,Math.min(a,b));hi=Math.min(hi,Math.max(a,b));
+    if(hi<lo)return false;
+  }
+  return true;
+}
+
 export function lineLabels(frame: MapFrame) {
-  const candidates=frame.routeLayers.filter(l=>l.type==='line').flatMap(layer=>layer.routes.flatMap(route=>{
+  const seen=new Set<string>();
+  const entries=frame.routeLayers.filter(l=>l.type==='line').flatMap(layer=>layer.routes.flatMap(route=>{
     if (!route.opacity || !route.width || !route.name) return [];
     const parts=route.lines.map(line=>{
       const spans=line.slice(1).flatMap((b,i)=>span(line[i],b,frame)??[]);
@@ -64,12 +82,39 @@ export function lineLabels(frame: MapFrame) {
       if (remaining>s.length) {remaining-=s.length; continue;}
       const anchor={x:s.x+s.dx*remaining/s.length,y:s.y+s.dy*remaining/s.length};
       const rotation=((Math.atan2(s.dy,s.dx)*180/Math.PI+270)%180)-90;
-      return [{id:JSON.stringify([layer.id,route.id]),text:route.name,anchor,rotation,
-        positions:['center' as const],fontSize:11,lineHeight:16,priority:longest.length}];
+      const duplicate=JSON.stringify([route.name,anchor.x,anchor.y,rotation]);
+      if(seen.has(duplicate))return [];
+      seen.add(duplicate);
+      const angle=rotation*Math.PI/180,cos=Math.cos(angle),sin=Math.sin(angle);
+      const fontSize=11,lineHeight=16,halfWidth=(Math.ceil(estimateLabelWidth(route.name,fontSize))+6)/2,halfHeight=lineHeight/2;
+      const boxX=Math.abs(cos)*halfWidth+Math.abs(sin)*halfHeight,boxY=Math.abs(sin)*halfWidth+Math.abs(cos)*halfHeight;
+      const stroke=route.width/2,clearance=stroke+1,distance=halfHeight+stroke+4;
+      const alternatives=[distance,-distance,distance+8,-distance-8].flatMap(d=>{
+        const offset={x:sin*d,y:-cos*d},center={x:anchor.x+offset.x,y:anchor.y+offset.y};
+        if(center.x-boxX<0||center.x+boxX>frame.width||center.y-boxY<0||center.y+boxY>frame.height)return [];
+        if(parts.some(part=>part.spans.some(span=>spanMeetsCaption(span,center,cos,sin,halfWidth+clearance,halfHeight+clearance))))return [];
+        return [offset];
+      });
+      if(!alternatives.length)return [];
+      return [{candidate:{id:JSON.stringify([layer.id,route.id]),text:route.name,anchor,rotation,
+        positions:['center' as const],fontSize,lineHeight,priority:longest.length,offset:alternatives[0]},alternatives}];
     }
     return [];
   }));
-  const result=layoutLabels(candidates,{width:frame.width,height:frame.height,padding:3,maxLabels:64});
+  // The actual host caption adds 6px of horizontal padding to Core's text
+  // width. Reserve it in collision planning, and retry the opposite side for
+  // labels rejected by another caption without moving labels already placed.
+  const options={width:frame.width,height:frame.height,padding:9,maxLabels:64};
+  let result=layoutLabels(entries.map(entry=>entry.candidate),options);
+  if(result.status==='ok'&&result.value.labels.length<64){
+    const placed=new Set(result.value.labels.map(label=>label.id));
+    if(entries.some(entry=>!placed.has(entry.candidate.id)&&entry.alternatives.length>1)){
+      const retry=layoutLabels(entries.flatMap(({candidate,alternatives})=>placed.has(candidate.id)
+        ?[{...candidate,priority:candidate.priority+1e9}]
+        :alternatives.length>1?[{...candidate,offset:alternatives[1]}]:[]),options);
+      if(retry.status==='ok'&&retry.value.labels.length>=result.value.labels.length)result=retry;
+    }
+  }
   return result.status==='ok'?result.value.labels.map(label=>({
     ...label,width:Math.ceil(label.renderedLines![0].width)+6,
   })):[];
@@ -148,6 +193,28 @@ export function overviewBox(frame:MapFrame, width:number) {
   const right=Math.min(frame.width,(frame.width-offsetX)/scale);
   const bottom=Math.min(frame.height,(frame.height-offsetY)/scale);
   return {left:left*ratio,top:top*ratio,width:Math.max(0,right-left)*ratio,height:Math.max(0,bottom-top)*ratio};
+}
+
+/** Map a normalized position in the overview to the main camera without changing zoom.
+ * Clamp both axes to the base viewport; an unbounded main map is still navigable
+ * from the finite overview. */
+export function overviewCamera(frame:MapFrame,point:XY,options?:NativeNavigation) {
+  const {zoom}=frame.camera;
+  if(zoom<=1||![point.x,point.y].every(Number.isFinite))return frame.camera;
+  const axis=(v:number,length:number)=>Math.max(-length*(zoom-1)/2,Math.min(length*(zoom-1)/2,zoom*length*(.5-v)));
+  const target=constrainPan(frame,{zoom,panX:axis(point.x,frame.width),panY:axis(point.y,frame.height)},options);
+  const clamp=(v:number,length:number)=>Math.max(-length*(zoom-1)/2,Math.min(length*(zoom-1)/2,v));
+  return {zoom,panX:clamp(target.panX,frame.width),panY:clamp(target.panY,frame.height)};
+}
+
+/** Preserve the grab offset when dragging the visible rectangle. */
+export function overviewDragOffset(frame:MapFrame,point:XY):XY {
+  const box=overviewBox(frame,1),height=frame.height/frame.width;
+  const x=point.x,y=point.y*height;
+  if(x<box.left||x>box.left+box.width||y<box.top||y>box.top+box.height)return {x:0,y:0};
+  const centerX=.5-frame.camera.panX/(frame.width*frame.camera.zoom);
+  const centerY=.5-frame.camera.panY/(frame.height*frame.camera.zoom);
+  return {x:centerX-point.x,y:centerY-point.y};
 }
 
 export function clusterLabels(frame:MapFrame, positions?:ReadonlyMap<string,XY>) {

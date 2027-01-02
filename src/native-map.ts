@@ -2,7 +2,7 @@ import {editorFor} from './annotation-editor.js';
 import {getMapAnnotations,readAnnotationsJson,type PlannedAnnotation,type PreparedAnnotationLayer} from './annotations.js';
 import {shapes,shapeDrawing} from './annotation-drawing.js';
 import {tipAnchor,tipPlacement} from './tooltip-placement.js';
-import {formatTooltipBlock,sharedTooltip,tooltipStyle} from './tooltip.js';
+import {formatTooltipBlock,sharedTooltip,tooltipStyle,tooltipSelectionKey,type NativeTooltipOptions} from './tooltip.js';
 import {draggedCenter} from './globe.js';
 import {supportsGlobeMotion} from './globe-motion.js';
 import {insetPoint,insetSize,linkedCameras,gestureView} from './insets.js';
@@ -19,7 +19,7 @@ import {TileSession,type RasterTileEvent} from './remote.js';
 import {insetView,textureImage,rasterTiles,paint,type InsetCamera} from './presentation.js';
 import {mapCaptions,chartAt,dragCoordinate,type PointDrag,type Highlight,type ChartHit,type MapCaption,type RegionChart} from './studio.js';
 import {surfaceImage} from './surface.js';
-import {clusterLabels,clusterPositions, overviewBox, imageBoxes, lineLabels, tileLabels} from './decorations.js';
+import {clusterLabels,clusterPositions, overviewBox, overviewCamera, overviewDragOffset, imageBoxes, lineLabels, tileLabels} from './decorations.js';
 import {
   Component, DestroyRef, ElementRef, viewChild, computed, effect, untracked, inject, input, linkedSignal, output, signal,
 } from '@angular/core';
@@ -30,13 +30,15 @@ import {NgIcon} from '@ng-native/icons';
 import {Gesture} from 'react-native-gesture-handler';
 import {cameraForView, fitMapBounds, type FitBoundsOptions, type Bounds, type MapResult, type Position, fitFeatureCamera, visibleMapFeatures, type PreparedRouteLayer, type PreparedPointLayer, type MapDatum, getPreparedPoint, type MapCamera, type MapFrame} from '@neural-maps/core';
 import {
-  allows, clusterCamera, describe, home, layout, renderGlobe, renderBase, renderMapSvg, renderOverlay, orderedLayers, targetAt, viewport, zoom,
+  allows, clusterCamera, pointCamera, describe, home, layout, renderGlobe, renderBase, renderMapSvg, renderOverlay, orderedLayers, targetAt, viewport, zoom,
   type NativeMapData, type NativeMapSelection, type NativeMapTarget, type ViewState,
 } from './scene.js';
 
 import {dataChanges,NativeEvents, updateLevels, type Level, type NativeMapEventDetail, type NativeMapSnapshot, type ClassVisibility} from './state.js';
 
 let gradientId=0;
+const previousArrowSvg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M13 8H3m0 0 4-4M3 8l4 4" stroke="#16344a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const nextArrowSvg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M3 8h10m0 0-4-4m4 4-4 4" stroke="#16344a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 @Component({
   selector: 'neu-native-map',
@@ -134,7 +136,7 @@ let gradientId=0;
                 [accessibilityState]="{disabled:panel.page+step<0 || panel.page+step>=panel.pageCount}"
                 [disabled]="panel.page+step<0 || panel.page+step>=panel.pageCount"
                 (press)="setColorLegendPage(panel.id,panel.page+step)">
-                <text>{{pageAction(step)}}</text>
+                @if (step<0) { <view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="previousArrow"/></view> } <text>{{pageAction(step)}}</text> @if (step>0) { <view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="nextArrow"/></view> }
               </pressable>
             }
           </view>
@@ -277,11 +279,13 @@ let gradientId=0;
           }
         </view>
         @if (overview(); as mini) {
-          <view class="mini" pointerEvents="none" [style.width]="mini.width" [style.height]="mini.height"
-            [accessible]="true" [accessibilityLabel]="(en()?'Overview, zoom ':'Vista general, aumento ')+format(scene.camera.zoom)">
-            <ng-icon class="drawing" [svg]="baseSvg()"/>
-            <view class="window" testID="map-window" [style]="mini.box"/>
-          </view>
+          @if(!overviewInteractive()){
+            <view class="mini" pointerEvents="none" [style.width]="mini.width" [style.height]="mini.height"
+              [accessible]="true" [accessibilityLabel]="overviewLabel()">
+              <ng-icon class="drawing" [svg]="baseSvg()"/>
+              <view class="window" testID="map-window" [style]="mini.box"/>
+            </view>
+          }
         }
         @if (pendingRoll() !== undefined) {
           <text class="angle" testID="map-angle" pointerEvents="none">{{format(pendingRoll() ?? 0)}}°</text>
@@ -304,6 +308,20 @@ let gradientId=0;
           </view>
         </view>
       }
+      @if (overview(); as mini) {
+        @if(overviewInteractive()){
+          <text class="mini-caption" [style.bottom]="mini.height+8" [style.maxWidth]="mini.width" pointerEvents="none" [accessible]="false">{{en()?'Overview':'Vista general'}}</text>
+          <view class="mini mini-interactive" testID="map-overview" [style.width]="mini.width" [style.height]="mini.height"
+            [gesture]="overviewGesture()" [collapsable]="false" [accessible]="true" [focusable]="overviewCanMove()" [accessibilityRole]="overviewCanMove()?'button':'image'"
+            [accessibilityLabel]="overviewCanMove()?overviewLabel():overviewLabel()+'. '+overviewHint()" [accessibilityHint]="overviewCanMove()?overviewHint():undefined"
+            [accessibilityActions]="overviewActions()" (accessibilityAction)="overviewAction($event.nativeEvent.actionName)">
+            <view class="drawing" pointerEvents="none" [accessible]="false" accessibilityElementsHidden="true" importantForAccessibility="no-hide-descendants">
+              <ng-icon class="drawing" [svg]="baseSvg()"/>
+              <view class="window" testID="map-window" [style]="mini.box"/>
+            </view>
+          </view>
+        }
+      }
       @if (floatingTip();as box) {
         <view class="layer" testID="map-floating-tip" pointerEvents="none" [collapsable]="false"
             [style]="box" (layout)="measureTip($event)">
@@ -321,12 +339,12 @@ let gradientId=0;
         <pressable class="control" accessibilityRole="button" testID="map-in" [style.width]="controlLayout().step" [disabled]="scene.camera.zoom >= scene.cameraLimits[1]"
           [accessibilityState]="{disabled:scene.camera.zoom >= scene.cameraLimits[1]}"
           [accessibilityLabel]="source().navigation?.labels?.zoomIn || (en() ? 'Zoom in' : 'Ampliar')" (press)="magnify(step())"><text>+</text></pressable>
-        @if (scene.coordinateSpace === 'geographic' && scene.baseFeatures.length && !source().raster) {
+        @if (controlLayout().rotate) {
           <pressable class="control" accessibilityRole="button" testID="map-rotate" [style.width]="controlLayout().turn"
             (press)="turn()"><text>{{en() ? 'Rotate' : 'Girar'}}</text></pressable>
         }
         <pressable class="control" accessibilityRole="button" testID="map-reset" [style.width]="controlLayout().reset"
-          [accessibilityLabel]="source().navigation?.labels?.reset || (en() ? 'Reset' : 'Restablecer')" (press)="reset()"><text>{{en() ? 'Reset' : 'Restablecer'}}</text></pressable>
+          [accessibilityLabel]="source().navigation?.labels?.reset || (en() ? 'Reset' : 'Restablecer')" (press)="reset(true)"><text>{{en() ? 'Reset' : 'Restablecer'}}</text></pressable>
       </view>
       }
       @if (preview(); as item) {
@@ -348,11 +366,11 @@ let gradientId=0;
               <view class="row">
                 <pressable class="control" testID="members-prev" accessibilityRole="button"
                   [disabled]="memberPage()===0" (press)="pageMembers(-1)">
-                  <text>{{en()?'Previous records':'Registros anteriores'}}</text>
+                  <view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="previousArrow"/></view><text>{{en()?'Previous records':'Registros anteriores'}}</text>
                 </pressable>
                 <pressable class="control" testID="members-next" accessibilityRole="button"
                   [disabled]="(memberPage()+1)*12>=item.memberIds.length" (press)="pageMembers(1)">
-                  <text>{{en()?'Next records':'Más registros'}}</text>
+                  <text>{{en()?'Next records':'Más registros'}}</text><view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="nextArrow"/></view>
                 </pressable>
               </view>
             }
@@ -392,12 +410,12 @@ let gradientId=0;
           <view class="row">
             <pressable class="control" [style.width]="controlLayout().half" accessibilityRole="button" [testID]="'areas-prev-'+layer.id"
               [disabled]="!areaPages().get(layer.id)" (press)="pageAreas(layer.id,-1,layer.features.length)">
-              <text class="label">{{en()?'Previous areas':'Áreas anteriores'}}</text>
+              <view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="previousArrow"/></view><text class="label">{{en()?'Previous areas':'Áreas anteriores'}}</text>
             </pressable>
             <pressable class="control" [style.width]="controlLayout().half" accessibilityRole="button" [testID]="'areas-next-'+layer.id"
               [disabled]="((areaPages().get(layer.id)??0)+1)*12>=layer.features.length"
               (press)="pageAreas(layer.id,1,layer.features.length)">
-              <text class="label">{{en()?'Next areas':'Más áreas'}}</text>
+              <text class="label">{{en()?'Next areas':'Más áreas'}}</text><view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="nextArrow"/></view>
             </pressable>
           </view>
         }
@@ -463,11 +481,11 @@ let gradientId=0;
           <view class="row">
             <pressable class="control" [style.width]="controlLayout().half" [testID]="'points-prev-'+layer.id" accessibilityRole="button"
               [disabled]="!pointPages().get(layer.id)" (press)="pagePoints(layer.id,-1,layer.points.length)">
-              <text class="label">{{en()?'Previous markers':'Marcadores anteriores'}}</text>
+              <view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="previousArrow"/></view><text class="label">{{en()?'Previous markers':'Marcadores anteriores'}}</text>
             </pressable>
             <pressable class="control" [style.width]="controlLayout().half" [testID]="'points-next-'+layer.id" accessibilityRole="button"
               [disabled]="((pointPages().get(layer.id)??0)+1)*24>=layer.points.length" (press)="pagePoints(layer.id,1,layer.points.length)">
-              <text class="label">{{en()?'Next markers':'Más marcadores'}}</text>
+              <text class="label">{{en()?'Next markers':'Más marcadores'}}</text><view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="nextArrow"/></view>
             </pressable>
           </view>
         }
@@ -478,7 +496,7 @@ let gradientId=0;
               [accessibilityState]="{selected: active('point',layer.id,point.id),disabled:!selectable('point',layer.id,point.id)}"
               [accessibilityLabel]="layer.name+' · '+(point.count>1 ? groupName(point.count) : point.name)
                 +(point.value!=null ? ' · '+formatData(point.value) : '')+(point.colorValue!=null ? ' · '+formatData(point.colorValue) : '')"
-              [disabled]="!selectable('point',layer.id,point.id)" (press)="choose({kind:'point', layerId:layer.id, id:point.id})">
+              [disabled]="!selectable('point',layer.id,point.id)" (press)="activateTarget({kind:'point', layerId:layer.id, id:point.id})">
               <view class="swatch" [style.backgroundColor]="point.color"/>
               <text class="label">{{point.count>1 ? groupName(point.count) : point.name}}{{point.value != null ? ' · '+formatData(point.value) : ''}}{{point.colorValue != null ? ' · '+formatData(point.colorValue) : ''}}</text>
             </pressable>
@@ -495,7 +513,7 @@ let gradientId=0;
                 [accessibilityLabel]="key.title+' · '+(step>0?(en()?'Next':'Siguiente'):(en()?'Previous':'Anterior'))"
                 [disabled]="key.page+step<0 || key.page+step>=key.pages"
                 (press)="pageInset(key.id,key.page+step,key.pages)">
-                <text>{{step>0?(en()?'Next':'Siguiente'):(en()?'Previous':'Anterior')}}</text>
+                @if (step<0) { <view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="previousArrow"/></view> } <text>{{step>0?(en()?'Next':'Siguiente'):(en()?'Previous':'Anterior')}}</text> @if (step>0) { <view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="nextArrow"/></view> }
               </pressable>
             }
             <text class="tick" accessibilityLiveRegion="polite">{{key.page+1}} / {{key.pages}}</text>
@@ -531,12 +549,12 @@ let gradientId=0;
       @if (pageCount() > 1) {
         <view class="row" testID="map-pagination">
           <pressable class="control" accessibilityRole="button" testID="map-prev" [style.width]="controlLayout().page" [disabled]="page() === 0" [accessibilityState]="{disabled:page()===0}"
-            (press)="movePage(-1)"><text>{{en() ? 'Previous' : 'Anterior'}}</text></pressable>
+            (press)="movePage(-1)"><view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="previousArrow"/></view><text>{{en() ? 'Previous' : 'Anterior'}}</text></pressable>
           <view class="page-count" [style.width]="controlLayout().count">
             <text testID="map-page-index" accessibilityLiveRegion="polite">{{page()+1}} / {{pageCount()}}</text>
           </view>
           <pressable class="control" accessibilityRole="button" testID="map-next" [style.width]="controlLayout().page" [disabled]="page()+1 >= pageCount()" [accessibilityState]="{disabled:page()+1>=pageCount()}"
-            (press)="movePage(1)"><text>{{en() ? 'Next' : 'Siguiente'}}</text></pressable>
+            (press)="movePage(1)"><text>{{en() ? 'Next' : 'Siguiente'}}</text><view class="pager-icon" [accessible]="false" [accessibilityElementsHidden]="true" importantForAccessibility="no-hide-descendants"><ng-icon class="drawing" [svg]="nextArrow"/></view></pressable>
         </view>
       }
       <view class="row" testID="map-regions">
@@ -570,6 +588,8 @@ let gradientId=0;
     .title { font-size: 23px; font-weight: 700; }
     .label { flex-shrink: 1; }
     .mini { position: absolute; right: 8px; bottom: 8px; background-color: #ffffff; overflow: hidden; }
+    .mini-caption { position:absolute;right:8px;font-size:10px;font-weight:600;color:#123249;background-color:#ffffff;padding:2px 4px; }
+    .mini-interactive { border-radius:3px; }
     .window { position: absolute; border-color: #ae3612; border-width: 2px; }
     .rich { position: absolute; background-color: #ffffff; border-radius: 3px; }
     .line-caption { position: absolute; height: 16px; line-height: 16px; font-size: 11px; text-align: center; background-color: #ffffff; border-radius: 4px; }
@@ -587,6 +607,7 @@ let gradientId=0;
       min-height: 48px; min-width: 48px; padding: 10px; border-radius: 12px; background-color: #e9eef4; }
     .key { max-width: 100%; background-color: #f2f6f7; }
     .entry { justify-content: flex-start; }
+    .pager-icon { width: 16px; height: 16px; flex-shrink: 0; }
     .page-count { align-items: center; justify-content: center; min-height: 48px; }
     .swatch { width: 14px; height: 14px; border-radius: 4px; }
     .tip-box { padding: 12px; border-radius: 8px; }
@@ -596,7 +617,11 @@ let gradientId=0;
   `,
 })
 export class NativeMap {
+  protected readonly previousArrow=previousArrowSvg;
+  protected readonly nextArrow=nextArrowSvg;
   readonly data = input.required<NativeMapData>();
+  /** Override presentation on the active drill level without replacing map data. */
+  readonly tooltipOptions=input<NativeTooltipOptions>();
   readonly controlledCamera = input<MapCamera>(undefined,{alias:'camera'});
   readonly selectedTarget = input<NativeMapTarget | null>();
   readonly layerVisibilityChange = output<readonly string[]>();
@@ -691,7 +716,11 @@ export class NativeMap {
   }
   private readonly tooltipHidden=linkedSignal(()=>{this.preview();return false;});
   hideTooltip() { if(!this.disposed)this.tooltipHidden.set(true); }
-  private readonly touchSelection=linkedSignal(()=>{this.source();return false;});
+  private readonly touchSelection=signal<string|undefined>(undefined);
+  private readonly effectiveTooltip=computed(()=>{
+    const source=this.source().tooltip,override=this.tooltipOptions();
+    return override?{...source,...override}:source;
+  });
   private readonly measuredTip=signal<{width:number;height:number;text:string}|undefined>(undefined);
   protected measureTip(event:LayoutEvent) {
     const {width,height}=event.nativeEvent.layout;
@@ -700,7 +729,7 @@ export class NativeMap {
       this.measuredTip.set({width,height,text:this.tipText()?.text??''});
   }
   protected readonly floatingTip=computed(()=>{
-    const options=this.source().tooltip;
+    const options=this.effectiveTooltip();
     if(!options?.position)return;
     const frame=this.frame(),item=this.preview();
     if(!frame||!item||!this.tipText()||frame.width<64||frame.height<64)return;
@@ -715,12 +744,12 @@ export class NativeMap {
     if(point)return {maxWidth,left:point.x,top:point.y,opacity:1};
     return;
   });
-  protected readonly tipStyle=computed(()=>tooltipStyle(this.source().tooltip));
+  protected readonly tipStyle=computed(()=>tooltipStyle(this.effectiveTooltip()));
   private readonly tipPixel=linkedSignal<XY|undefined>(()=>{this.frame();return undefined;});
   protected readonly tipText=computed(()=>{
-    const item=this.preview(),options=this.source().tooltip;
+    const item=this.preview(),options=this.effectiveTooltip();
     if(!item||this.tooltipHidden()||options?.enabled===false ||
-       (this.touchSelection()&&!this.hover()&&options?.touch===false) ||
+       (options?.touch===false&&!this.hover()&&this.touchSelection()===tooltipSelectionKey(item)) ||
        !allows(this.source().interaction,item,'tooltip'))return;
     const pixel=this.tipPixel(),frame=this.frame();
     const shared=item.kind!=='annotation'&&options?.shared&&pixel&&frame?sharedTooltip(frame,pixel,
@@ -750,10 +779,21 @@ export class NativeMap {
     return this.format(n);
   };
   protected readonly format = (n: number) => Number(n.toFixed(2)).toLocaleString(this.en() ? 'en' : 'es');
-  private readonly base = computed(() => {
-    const size = this.size();
-    return size && layout(this.model(), size.width, size.height, this.roll(), this.hidden());
+  // Validate a prospective roll before updating signals. Reuse its plan for
+  // painting, scoped to this exact set of inputs, dimensions and filters.
+  private readonly projectionPlan = computed(() => {
+    const size=this.size();
+    if(!size)return;
+    const model=this.model(),hidden=this.hidden();
+    let last:{roll:number;plan:MapResult<MapFrame>}|undefined;
+    return (roll:number)=>{
+      if(last?.roll===roll)return last.plan;
+      const plan=layout(model,size.width,size.height,roll,hidden);
+      if(plan.status==='ok')last={roll,plan};
+      return plan;
+    };
   });
+  private readonly base = computed(() => this.projectionPlan()?.(this.roll()));
   private readonly externalCamera = computed(() =>
     (this.atRoot() ? this.controlledCamera() : undefined) ?? this.source().camera);
   private readonly camera = computed(() => this.externalCamera() ?? this.level().view.camera);
@@ -764,15 +804,15 @@ export class NativeMap {
     if (selectedId!=null) return {kind:'region',id:selectedId};
     return selectedArea===null || selectedId===null ? null : undefined;
   });
-  protected readonly frame = computed(() => {
-    const base = this.base();
+  protected readonly frame = computed(() => this.frameFor(this.base()));
+  private frameFor(base:MapResult<MapFrame>|undefined) {
     const camera=this.camera();
     const planned=base?.status==='ok'?base.value.camera:undefined;
     let result=base && (planned && planned.zoom===camera.zoom && planned.panX===camera.panX && planned.panY===camera.panY ?
       base : viewport(base,camera));
     if(result)for(const camera of this.insetCameras().values())result=insetView(result,camera);
     return result?.status === 'ok' ? result.value : undefined;
-  });
+  }
   protected readonly selection = computed(() => {
     const {view, path} = this.level(), frame = this.frame();
     const controlled=this.externalSelection();
@@ -839,7 +879,16 @@ export class NativeMap {
   }
   // A sibling recognizer prevents the parent from also consuming an inset drag.
   // Keep the same recognizer until the pinch ends, even as the scale crosses 1.
-  private readonly insetLocks=signal(new Map<string,boolean>());
+  // A recognizer can finalize after a new scene, layout or controller command.
+  // Keep the token stable across the gesture's own camera and linked-view updates.
+  private readonly gestureRevision=signal(0);
+  private readonly gestureSpace=computed(()=>{
+    this.gestureRevision();
+    this.source();
+    this.size();
+    return {};
+  });
+  private readonly insetLocks=linkedSignal(()=>{this.gestureSpace();return new Map<string,boolean>();});
   private readonly touchEnabled = computed(() => this.source().touchInteraction !== 'page');
   private readonly insetModes=computed(()=>this.frame()?.insets.map(i=>({
     id:i.id,pan:this.insetLocks().get(i.id)??(this.shapeEditing() || i.frame.camera.zoom>1 || this.source().touchInteraction==='map' ||
@@ -851,10 +900,15 @@ export class NativeMap {
   private createInsetGesture(id:string,canPan:boolean){
     // Worklets capture bindings separately. Share a single gesture session by reference.
     type Target=ReturnType<typeof gestureView>;
-    const state:{pinch?:Target;pan?:Target;down?:XY;multi:boolean;editing?:boolean}={multi:false};
+    const state:{space?:object;pinch?:Target;pan?:Target;down?:XY;multi:boolean;editing?:boolean}={multi:false};
     const owner=(p?:XY)=>{const root=this.frame();return root&&gestureView(root,id,p);};
-    const stop=(view:string)=>view==='main'?this.stop():this.cancelInset(view);
-    const apply=(view:string,camera:MapCamera)=>view==='main'?this.update({camera}):this.setInsetCamera(view,camera);
+    const stop=(view:string)=>{
+      if(view==='main')this.stop(true);
+      else this.cancelInset(view);
+      state.space=this.gestureSpace();
+    };
+    const active=()=>!this.disposed && state.space===this.gestureSpace();
+    const apply=(view:string,camera:MapCamera)=>view==='main'?this.update({camera}):this.applyInset(view,camera);
     const inset=()=>this.frame()?.insets.find(i=>i.id===id);
     const map=this;
     const screen=(e:XY)=>{
@@ -908,7 +962,7 @@ export class NativeMap {
             return;
           }
           const target=state.pan;
-          if(!target || e.numberOfPointers!==1 || ![e.translationX,e.translationY].every(Number.isFinite))return;
+          if(!target || !active() || e.numberOfPointers!==1 || ![e.translationX,e.translationY].every(Number.isFinite))return;
           const delta=target.delta({x:e.translationX,y:e.translationY});
           const camera=target.frame.camera;
           apply(target.id,constrainPan(target.frame,{...camera,panX:camera.panX+delta.x,
@@ -920,7 +974,7 @@ export class NativeMap {
             if(point)map.editor()?.move(point,true);
             else map.editor()?.cancel();
           }
-          if(!ok && state.pan)apply(state.pan.id,state.pan.frame.camera);
+          if(!ok && state.pan && active())apply(state.pan.id,state.pan.frame.camera);
           state.pan=undefined;
           state.down=undefined;
         }),
@@ -937,14 +991,15 @@ export class NativeMap {
           map.insetLocks.update(all=>new Map(all).set(id,canPan));
         }).onUpdate(e=>{
           const target=state.pinch;
-          if(target && e.scale>0 && [e.scale,e.focalX,e.focalY].every(Number.isFinite)){
+          if(target && active() && e.scale>0 && [e.scale,e.focalX,e.focalY].every(Number.isFinite)){
             const anchor=target.anchor({x:e.focalX,y:e.focalY});
             apply(target.id,constrainPan(target.frame,zoom(target.frame,e.scale,anchor),map.source().navigation));
           }
         }).onFinalize((_,ok)=>{
           const target=state.pinch;
-          if(!ok&&target)map.cancelPinch(target.root,target.id);
+          if(!ok&&target&&active())map.cancelPinch(target.root,target.id);
           state.pinch=undefined;
+          if(!active())return;
           map.insetLocks.update(all=>{const next=new Map(all);next.delete(id);return next;});
         }),
     );
@@ -1010,6 +1065,8 @@ export class NativeMap {
   // export or committed frame. Keep the last exact frame until release.
   private readonly dragCenter=linkedSignal<Position|undefined>(()=>{this.model();return undefined;});
   private drawTurn(center:Position,radius:number) {
+    // Undoing roll can overflow even when both input deltas are finite.
+    if(!Number.isFinite(center[0]) || !Number.isFinite(center[1]))return;
     const model=this.model();
     if(this.singleGlobe() && supportsGlobeMotion(model.globeMotion,model.map,radius) &&
        !this.selection() && !this.hover() && !this.motion() && !model.insets?.length &&
@@ -1045,6 +1102,76 @@ export class NativeMap {
     if (!frame || !this.source().overview) return undefined;
     const width=Math.min(144,frame.width*0.32);
     return {width,height:width*frame.height/frame.width,box:overviewBox(frame,width)};
+  });
+  protected readonly overviewInteractive=computed(()=>!!this.source().overview&&this.source().overviewInteraction===true);
+  protected readonly overviewCanMove=computed(()=>this.overviewInteractive()&&(this.frame()?.camera.zoom??1)>1);
+  protected overviewLabel(){
+    const zoom=this.frame()?.camera.zoom??1;
+    return (this.en()?'Overview, zoom ':'Vista general, aumento ')+this.format(zoom);
+  }
+  protected overviewHint(){
+    return !this.overviewCanMove()?(this.en()?'Zoom the map to move the visible area.':'Amplía el mapa para mover el área visible.'):
+      (this.en()?'Tap to center or drag the visible area. Use arrow keys to move.':'Pulsa para centrar o arrastra el área visible. Usa las flechas para moverla.');
+  }
+  protected overviewActions(){
+    return this.overviewCanMove()?[{name:'left',label:this.en()?'Move left':'Mover a la izquierda'},{name:'right',label:this.en()?'Move right':'Mover a la derecha'},
+      {name:'up',label:this.en()?'Move up':'Mover arriba'},{name:'down',label:this.en()?'Move down':'Mover abajo'},{name:'activate',label:this.en()?'Center overview':'Centrar vista'}]:[];
+  }
+  /** Center the main map on a normalized overview point. Never selects an item or changes zoom. */
+  navigateOverview(point:XY,animate=true){
+    const frame=this.frame();
+    if(this.disposed||!frame||!this.overviewCanMove()||!point||![point.x,point.y].every(Number.isFinite))return;
+    const camera=overviewCamera(frame,point,this.source().navigation);
+    if(camera.panX===frame.camera.panX&&camera.panY===frame.camera.panY)return;
+    if(animate)this.moveCamera(frame.camera,camera);
+    else this.setCamera(camera);
+  }
+  /** Move by a fraction of the visible window, for keyboard and assistive actions. */
+  overviewAction(action:string){
+    const frame=this.frame();if(!frame||!this.overviewCanMove())return;
+    if(action==='center'||action==='activate')return this.navigateOverview({x:.5,y:.5});
+    const dx=action==='left'?-.25:action==='right'?.25:0,dy=action==='up'?-.25:action==='down'?.25:0;
+    if(!dx&&!dy)return;
+    this.navigateOverview({x:.5-frame.camera.panX/(frame.width*frame.camera.zoom)+dx/frame.camera.zoom,
+      y:.5-frame.camera.panY/(frame.height*frame.camera.zoom)+dy/frame.camera.zoom});
+  }
+  /** Obtain an interruptible direct-manipulation session in normalized overview coordinates. */
+  beginOverviewDrag(point:XY){
+    const frame=this.frame();
+    if(this.disposed||!frame||!this.overviewCanMove()||!point||![point.x,point.y].every(Number.isFinite))return;
+    this.stop();
+    const source=this.source(),generation=this.cameraGeneration,original=frame.camera,offset=overviewDragOffset(frame,point);
+    let closed=false;
+    const active=()=>{const current=this.frame();return !closed&&!this.disposed&&this.cameraGeneration===generation&&this.source()===source&&
+      !!current&&current.width===frame.width&&current.height===frame.height&&current.camera.zoom===frame.camera.zoom;};
+    return {
+      move:(p:XY)=>{
+        if(!active()||![p.x,p.y].every(Number.isFinite))return;
+        const camera=overviewCamera(frame,{x:p.x+offset.x,y:p.y+offset.y},source.navigation),now=this.frame()!.camera;
+        if(camera.panX!==now.panX||camera.panY!==now.panY)this.update({camera});
+      },
+      finish:(cancel=false)=>{
+        if(!active())return;closed=true;
+        const now=this.frame()!.camera;
+        if(cancel&&(now.panX!==original.panX||now.panY!==original.panY))this.update({camera:original});
+      },
+    };
+  }
+  protected readonly overviewGesture=computed(()=>{
+    // Worklets replaces the callback receiver even with runOnJS(true).
+    const map=this;
+    const state:{down?:XY;drag?:ReturnType<NativeMap['beginOverviewDrag']>;multi:boolean}={multi:false};
+    const normalize=(e:XY)=>{const mini=map.overview();return mini&&{x:e.x/mini.width,y:e.y/mini.height};};
+    const pan=Gesture.Pan().withTestId('overview-pan').minDistance(4).maxPointers(1).runOnJS(true)
+      .onTouchesDown(e=>{if(e.allTouches.length>1){state.multi=true;state.drag?.finish(true);state.drag=undefined;}else state.multi=false;})
+      .onBegin(e=>{state.down=normalize(e);})
+      .onStart(()=>{if(state.down&&!state.multi)state.drag=map.beginOverviewDrag(state.down);})
+      .onUpdate(e=>{if(e.numberOfPointers>1||state.multi)return;const p=normalize(e);if(p)state.drag?.move(p);})
+      .onFinalize((e,ok)=>{state.drag?.finish(!ok||state.multi);state.drag=undefined;state.down=undefined;});
+    const tap=Gesture.Tap().withTestId('overview-tap').maxDistance(8).runOnJS(true)
+      .onTouchesDown(e=>{state.multi=e.allTouches.length>1;})
+      .onEnd((e,ok)=>{if(ok&&!state.multi&&e.numberOfPointers<=1){const p=normalize(e);if(p)map.navigateOverview(p);}});
+    return Gesture.Exclusive(pan,tap);
   });
   private readonly motion = linkedSignal<{origin:MapFrame;t:number}|undefined>(() => {
     this.source();
@@ -1121,12 +1248,12 @@ export class NativeMap {
     const count=Math.min(80,Math.max(58,Math.floor(width/5)));
     const page=Math.floor((width-count-16)/2);
     const scene=this.frame();
-    const rotate=scene?.coordinateSpace==='geographic'&&scene.baseFeatures.length&&!this.source().raster;
+    const rotate=scene?.coordinateSpace==='geographic'&&!!scene.baseFeatures.length&&!this.source().raster&&this.source().showRotateControl!==false;
     const split=rotate&&width<316;
     const step=split?half:48;
     const turn=split?half:Math.floor((width-120)*0.4);
     const reset=split?half:width-112-(rotate?turn+8:0);
-    return {cell,half,count,page,step,turn,reset};
+    return {cell,half,count,page,step,turn,reset,rotate};
   });
   protected readonly page = linkedSignal(() => { this.source(); this.hidden(); return 0; });
   protected readonly pageCount = computed(() => Math.ceil(this.available().length / 8));
@@ -1194,14 +1321,25 @@ export class NativeMap {
     return selected.memberIds.slice(start,start+12).flatMap(id => getPreparedPoint(layer,id) ?? []);
   });
 
-  protected expand() {
+  protected expand(automatic=false) {
     const main=this.frame(),selected=this.selection();
     const frame=main&&getMapView(main,selected?.viewId);
     if (!frame || selected?.kind !== 'point' || !selected.memberIds) return;
+    // Coincident original coordinates cannot be separated by any camera zoom.
+    // Keep their cluster selected so the user can inspect the records instead.
+    if(automatic&&(!selected.viewId||selected.viewId==='main')){
+      const layer=this.model().pointLayers?.find(p=>p.id===selected.layerId);
+      const first=layer&&getPreparedPoint(layer,selected.memberIds[0]!);
+      if(layer&&first&&!first.placement&&selected.memberIds.every(id=>{
+        const member=getPreparedPoint(layer,id);
+        return !!member&&!member.placement&&member.coordinate[0]===first.coordinate[0]&&member.coordinate[1]===first.coordinate[1];
+      }))return;
+    }
     const camera = clusterCamera(frame, selected.layerId, selected.id);
     if (!camera) return;
     const next=limitClusterZoom(frame,camera,this.source().navigation?.maxClusterZoomFactor);
-    if(selected.viewId && selected.viewId!=='main')this.setInsetCamera(selected.viewId,next);
+    if(next.zoom<=frame.camera.zoom+1e-6)return;
+    if(selected.viewId && selected.viewId!=='main')this.moveInset(selected.viewId,frame.camera,next);
     else this.moveCamera(frame.camera,next,frame);
   }
 
@@ -1272,9 +1410,11 @@ export class NativeMap {
       return this.invalidState('The saved selection is no longer available.');
     this.stop();
     this.cancelInsets();
+    this.selectionGeneration++;
     this.levels.set([...stack.slice(0,-1),{...current,view}]);
     this.insetCameras.set(new Map(snapshot.insets.map(camera=>[camera.id,camera])));
     this.tooltipHidden.set(false);
+    this.touchSelection.set(undefined);
     this.notify({type:'restore'});
     return {status:'ok',value:this.frame()!};
   }
@@ -1294,15 +1434,16 @@ export class NativeMap {
 
   setLayerVisibility(id:string,visible:boolean):MapResult<MapFrame> {
     if(this.disposed)return this.unavailable();
-    if (typeof visible!=='boolean'||!this.frame()?.layers.some(layer=>layer.id===id))
+    const frame=this.frame();
+    if (typeof visible!=='boolean'||!frame?.layers.some(layer=>layer.id===id))
       return this.invalidState('Unknown layer or invalid visibility.');
     const hidden=new Set(this.hiddenLayers());
+    if(visible===!hidden.has(id))return {status:'ok',value:frame};
     if (visible) hidden.delete(id); else hidden.add(id);
     const hiddenLayers=Object.freeze([...hidden]);
     const result=this.changeVisibility({hiddenLayers});
     if (result.status==='ok') {
       this.notify({type:'visibility',hiddenLayers});
-      if(!this.disposed)this.layerVisibilityChange.emit(hiddenLayers);
     }
     return result;
   }
@@ -1355,7 +1496,6 @@ export class NativeMap {
       this.update({legendPages:new Map(this.level().view.legendPages).set(panel.id,page)});
       const change=Object.freeze({id:panel.id,context:panel.context,page,pageCount:panel.pageCount,classCount:panel.classCount});
       this.notify({type:'legendPage',change});
-      if(!this.disposed)this.colorLegendPageChange.emit(change);
     }
     return {status:'ok',value:frame};
   }
@@ -1372,15 +1512,17 @@ export class NativeMap {
       return this.invalidState('Unknown legend or class index.');
     // Prevent a controlled consumer echoing an accepted value from creating
     // another proposal. Shared axes may still have partially hidden members.
-    if(!panel.context.axis && visible===!panel.hidden.includes(index))return {status:'ok',value:frame};
+    const members=legendMembers(panel.context);
+    const layers=this.model().hiddenColorClasses?.layers;
+    const matches=(mask:readonly number[]=[])=>visible===!mask.includes(index);
+    if((!members.regions||matches(this.hidden())) && members.layers.every(id=>matches(layers?.[id])))
+      return {status:'ok',value:frame};
     const next=(current:readonly number[]=[])=>{
       const s=new Set(current);
       if(visible)s.delete(index);else s.add(index);
       return Object.freeze([...s].sort((a,b)=>a-b));
     };
-    const members=legendMembers(panel.context);
     const hidden=members.regions?next(this.hidden()):this.hidden();
-    const layers=this.model().hiddenColorClasses?.layers;
     const layerMasks={...layers,...Object.fromEntries(members.layers.map(id=>[id,next(layers?.[id])]))};
     const result:MapResult<MapFrame>=apply?this.changeVisibility({hidden,layerMasks}):{status:'ok',value:frame};
     if(result.status==='ok') {
@@ -1388,7 +1530,6 @@ export class NativeMap {
         classIndex:index,visible,context:panel.context,applied:apply,hiddenClassIndices:next(panel.hidden),
         hiddenClasses:Object.freeze({regions:hidden,layers:Object.freeze(layerMasks)})});
       this.notify({type:'colorClass',change,applied:apply});
-      if(!this.disposed)this.colorClassVisibilityChange.emit(change);
     }
     return result;
   }
@@ -1401,23 +1542,18 @@ export class NativeMap {
   private readonly accessibility = inject(Accessibility);
   private animation?: number;
   private cameraGeneration=0;
-  private drag?:PointDrag;
-  private pan?: MapCamera;
-  private panFrame?: MapFrame;
-  private panCenter?: Position;
-  private pinch?: MapFrame;
-  private angle = 0;
+  private selectionGeneration=0;
   protected readonly pendingRoll = linkedSignal<number | undefined>(() => {
-    this.source();
+    this.gestureSpace();
     return undefined;
   });
 
-  private updateRoll(radians: number) {
+  private updateRoll(angle:number,radians: number) {
     if (this.source().raster || !Number.isFinite(radians) || !this.source().map.features.length || this.source().map.coordinateSpace !== 'geographic') return;
-    const roll = (this.angle + radians * 180 / Math.PI) % 360;
+    const roll = (angle + (radians % (2*Math.PI)) * (180 / Math.PI)) % 360;
     // Large geographic rotations reproject every vertex. Commit only the final angle.
     if (this.source().map.vertexCount > 5000) this.pendingRoll.set(roll);
-    else this.rotate(roll - this.roll());
+    else this.applyRoll(roll);
   }
 
   constructor() {
@@ -1439,6 +1575,21 @@ export class NativeMap {
     this.events.subscribe(event=>{
       if(event.type==='rasterTile')untracked(()=>this.source().onRasterTileEvent?.(event.event));
     },{types:['rasterTile']});
+    // Deliver state outputs through the same FIFO as onEvent and subscribe.
+    // A listener can issue a second command before the first dispatch ends.
+    this.events.subscribe(event=>{
+      if(this.disposed)return;
+      untracked(()=>{
+        switch(event.type){
+          case 'visibility': this.layerVisibilityChange.emit(event.hiddenLayers); break;
+          case 'legendPage': this.colorLegendPageChange.emit(event.change); break;
+          case 'colorClass': this.colorClassVisibilityChange.emit(event.change); break;
+          case 'camera':
+            if(event.viewId!=='main')this.insetCameraChange.emit({id:event.viewId,...event.camera});
+            break;
+        }
+      });
+    },{types:['visibility','legendPage','colorClass','camera']});
     let loaded=false;
     let lastModel:NativeMapData|undefined;
     effect(()=>{
@@ -1603,7 +1754,8 @@ export class NativeMap {
   protected measure(event: LayoutEvent) {
     const {width, height} = event.nativeEvent.layout;
     const previous = this.size();
-    if (!(width > 0 && height > 0) || (previous?.width === width && previous.height === height)) return;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width<=0 || height<=0 ||
+        (previous?.width === width && previous.height === height)) return;
     this.stop();
     this.cancelInsets();
     if (previous && this.selection()?.memberIds) this.choose();
@@ -1629,7 +1781,7 @@ export class NativeMap {
     this.insetCameras.set(cameras);
     const main=peers.get('main');
     if(main){
-      this.stop();
+      this.stop(true);
       this.update({camera:main},true);
     }
   }
@@ -1654,7 +1806,7 @@ export class NativeMap {
       const current = stack.at(-1)!;
       return [...stack.slice(0, -1), {...current, view: {...current.view, ...patch}}];
     });
-    if (regroup) this.selected.emit(undefined);
+    if (regroup) {this.selectionGeneration++; this.selected.emit(undefined);}
     if (requestedCamera && !derived) {
       const generation=this.cameraGeneration;
       this.notify({type:'camera',viewId:'main',camera:requestedCamera,applied});
@@ -1699,39 +1851,48 @@ export class NativeMap {
     for(const id of this.insetAnimations.keys())this.cancelInset(id);
   }
 
-  private moveInset(id:string,from:MapCamera,to:MapCamera,link=true) {
+  private moveInset(id:string,from:MapCamera,to:MapCamera,link=true,dropOverride=false) {
     const frame=this.frame();
     if(!frame)return this.unavailable();
     const planned=withInsetCamera(frame,id,to);
     if(planned.status!=='ok')return planned;
+    this.gestureRevision.update(n=>n+1);
     const source=this.source(),requested=source.navigation?.transitionDuration;
     const duration=requested!==undefined&&requested>=0&&requested<=1000?requested:300;
     if(!duration || this.cameraControlled(id) || this.accessibility.reduceMotion() || typeof requestAnimationFrame!=='function')
-      { this.cancelInset(id); return this.applyInset(id,to,link); }
+      { this.cancelInset(id); return this.applyInset(id,to,{link}); }
     this.cancelInset(id);
     const start=performance.now();
+    // A native frame may already be queued when this transition is replaced.
+    // Only the callback that scheduled the active handle may touch the view.
+    let handle:number;
+    const schedule=()=>{
+      handle=requestAnimationFrame(tick);
+      this.insetAnimations.set(id,handle);
+    };
     const tick=()=>{
+      if(this.insetAnimations.get(id)!==handle)return;
       if(source!==this.source())return this.cancelInset(id);
-      const handle=this.insetAnimations.get(id);
-      if(handle===undefined)return;
       const t=this.accessibility.reduceMotion()?1:Math.max(0,Math.min(1,(performance.now()-start)/duration));
       const progress=requested===undefined?t*(2-t):t;
       const mix=(a:number,b:number)=>a+(b-a)*progress;
       const result=this.applyInset(id,t===1?to:{zoom:mix(from.zoom,to.zoom),
-        panX:mix(from.panX,to.panX),panY:mix(from.panY,to.panY)},link);
+        panX:mix(from.panX,to.panX),panY:mix(from.panY,to.panY)},{link});
       // A callback can start a different transition or explicitly set a camera.
       if(this.insetAnimations.get(id)!==handle)return;
-      if(t===1||result.status!=='ok')this.insetAnimations.delete(id);
-      else this.insetAnimations.set(id,requestAnimationFrame(tick));
+      if(t===1||result.status!=='ok'){
+        this.insetAnimations.delete(id);
+        if(t===1&&result.status==='ok'&&dropOverride)this.dropInsetOverride(id);
+      }
+      else schedule();
     };
-    this.insetAnimations.set(id,requestAnimationFrame(tick));
+    schedule();
     return planned;
   }
 
   setInsetCamera(id:string,camera:MapCamera):MapResult<MapFrame> {
     if(this.disposed)return this.unavailable();
-    this.cancelInset(id);
-    return this.applyInset(id,camera);
+    return this.applyInset(id,camera,{command:true});
   }
 
   // A cancelled pinch must restore every linked camera exactly, including
@@ -1749,14 +1910,20 @@ export class NativeMap {
     const original=getMapView(start,id);
     if(!original)return;
     if(id==='main')this.update({camera:original.camera});
-    else this.setInsetCamera(id,original.camera);
+    else this.applyInset(id,original.camera);
   }
 
-  private applyInset(id:string,camera:MapCamera,link=true):MapResult<MapFrame> {
+  private applyInset(id:string,camera:MapCamera,{link=true,command=false}:{link?:boolean;command?:boolean}={}):MapResult<MapFrame> {
     const frame=this.frame();
     if(!frame)return this.unavailable();
     const result=withInsetCamera(frame,id,camera);
     if(result.status==='ok'){
+      // Commit controller ownership only after Core accepts the camera and
+      // before notifying listeners that can start a replacement transition.
+      if(command){
+        this.cancelInset(id);
+        this.gestureRevision.update(n=>n+1);
+      }
       const actual=result.value.insets.find(i=>i.id===id)!.frame.camera;
       const next={id,...actual};
       const applied=!this.cameraControlled(id);
@@ -1765,7 +1932,6 @@ export class NativeMap {
         if(link&&this.source().navigation?.syncInsetZoom)this.synchronize(frame,id,actual.zoom);
       }
       const value=applied&&this.source().navigation?.syncInsetZoom?this.frame()!:result.value;
-      this.insetCameraChange.emit(next);
       this.notify({type:'camera',viewId:id,camera:actual,applied});
       return {status:'ok',value};
     }
@@ -1819,7 +1985,7 @@ export class NativeMap {
           if(this.cameraControlled(id)||this.insetZoom()?.id===id)continue;
           this.cancelInset(id);
           if(animate)this.moveInset(id,child.camera,reset(child),false);
-          else this.applyInset(id,reset(child),false);
+          else this.applyInset(id,reset(child),{link:false});
         }
         if(animate)this.moveCamera(view.camera,camera,undefined,undefined,false);
         else this.update({camera},false,false);
@@ -1854,9 +2020,8 @@ export class NativeMap {
     if(!item||!this.selectable(item.kind,'layerId' in item?item.layerId:undefined,item.id))
       return this.invalidTarget('Unknown or disabled item.');
     const {id,viewId}=item;
-    this.choose(item.kind==='annotation'?{kind:item.kind,id,viewId,layerId:item.layerId}:
+    this.activateTarget(item.kind==='annotation'?{kind:item.kind,id,viewId,layerId:item.layerId}:
       'layerId' in item?{kind:item.kind,id,viewId,layerId:item.layerId}:{kind:item.kind,id,viewId});
-    if(item.memberIds && this.externalSelection()===undefined && this.source().clusterZoom!==false)this.expand();
     return {status:'ok',value:item};
   }
 
@@ -1875,14 +2040,23 @@ export class NativeMap {
 
   protected readonly step=computed(()=>zoomFactor(this.source().navigation));
 
-  private doubleTap(point:XY,viewId='main') {
+  /** Hand an in-flight transition to a gesture surface at its current camera. */
+  stopCameraAnimation(viewId='main') {
+    if(this.disposed)return;
+    if(viewId!=='main')this.cancelInset(viewId);
+    else if(this.animation!==undefined)this.stop();
+  }
+
+  /** Forward a recognized double tap in view-local pixels from a custom gesture surface. */
+  doubleTap(point:XY,viewId='main',touch=true) {
+    if(this.disposed||!this.doubleEnabled())return;
     const frame=this.frame();
     const view=frame&&getMapView(frame,viewId);
     if(!view)return;
     let next=doubleTapView(view,point,this.source().navigation,this.selectable('region')&&this.source().trackRegions!==false);
     if(next?.region&&!this.selectable('region',undefined,next.region))next=doubleTapView(view,point,this.source().navigation,false);
     if(!next)return;
-    if(next.region)this.choose({kind:'region',id:next.region,viewId},true);
+    if(next.region)this.choose({kind:'region',id:next.region,viewId},touch);
     this.navigate(view,next.camera,viewId,true);
   }
 
@@ -1914,9 +2088,12 @@ export class NativeMap {
     if(!frame)return;
     const pixel=point && Object.freeze({x:point.x,y:point.y});
     const viewId=pixel?mapInsetAt(frame,pixel.x,pixel.y)?.id??'main':item?.viewId??'main';
-    const sourceCoordinate=pixel&&pixelToSourceCoordinate(frame,pixel.x,pixel.y,viewId);
+    const source=pixel&&pixelToSourceCoordinate(frame,pixel.x,pixel.y,viewId);
+    const projection=pixel&&pixelToProjected(frame,pixel.x,pixel.y,viewId);
+    const sourceCoordinate=source&&Object.freeze([source[0],source[1]] as const);
+    const projected=projection&&Object.freeze([projection[0],projection[1]] as const);
     this.notify({type:'pointer',action,viewId,item,pixel,pointerType:action==='activate'?'touch':'hover',
-      projected:pixel&&pixelToProjected(frame,pixel.x,pixel.y,viewId),sourceCoordinate,
+      projected,sourceCoordinate,
       coordinate:frame.coordinateSpace==='geographic'?sourceCoordinate:undefined});
   }
 
@@ -1934,7 +2111,7 @@ export class NativeMap {
     this.hover.set(target);
     const item=target ? this.preview() : undefined;
     this.pointer(point?'move':'leave',point,item);
-    this.hovered.emit(item);
+    if(!this.disposed)this.hovered.emit(item);
   }
 
   select(id?: string|null,viewId?:string) {
@@ -1943,21 +2120,38 @@ export class NativeMap {
 
   selectTarget(target?:NativeMapTarget) { this.choose(target); }
 
-  protected choose(target?: NativeMapTarget,touch=false,point?:XY) {
+  /** Activate a hit or accessible point entry, applying user-interaction zoom policy. */
+  activateTarget(target?:NativeMapTarget,point?:XY,touch=false) { this.choose(target,touch,point,true); }
+
+  protected choose(requested?: NativeMapTarget,touch=false,point?:XY,activate=touch) {
     if(this.disposed)return;
+    // Snapshot before callbacks run. Callers may reuse the same target object.
+    const target=requested ? {...requested} : undefined;
     if (target && !this.selectable(target.kind,'layerId' in target ? target.layerId : undefined,target.id)) return;
     this.stop();
     this.pointHover();
-    this.touchSelection.set(touch);
+    if(this.disposed)return;
+    const generation=++this.selectionGeneration,cameraGeneration=this.cameraGeneration,source=this.source();
     this.tipPixel.set(point?{x:point.x,y:point.y}:undefined);
     const applied=this.externalSelection()===undefined;
     const frame=this.frame();
     const item=target && frame ? describe(frame,target,this.level().path,this.decorations()) : undefined;
+    this.touchSelection.set(touch&&item?tooltipSelectionKey(item):undefined);
     if (applied) this.update({selected:item ? target : undefined});
     this.tooltipHidden.set(false);
     if(point)this.pointer('activate',point,item);
+    // A pointer or selection listener may synchronously select another entity,
+    // reset the view, restore a snapshot or destroy this component.
+    if(this.disposed||generation!==this.selectionGeneration)return;
     this.notify({type:'selection',item,applied});
-    if(!this.disposed)this.selected.emit(item);
+    if(!this.disposed&&generation===this.selectionGeneration)this.selected.emit(item);
+    if(!activate||!applied||this.disposed||generation!==this.selectionGeneration||
+      cameraGeneration!==this.cameraGeneration||source!==this.source()||item?.kind!=='point')return;
+    if(item.memberIds){if(source.clusterZoom!==false)this.expand(true);return;}
+    if(!source.pointZoom)return;
+    const viewId=item.viewId??'main',current=this.frame(),view=current&&getMapView(current,viewId);
+    const camera=view&&pointCamera(view,item.layerId,item.id,zoomFactor(source.navigation));
+    if(view&&camera)this.navigate(view,constrainPan(view,camera,source.navigation),viewId,true);
   }
 
   enter() {
@@ -1970,6 +2164,7 @@ export class NativeMap {
     this.stop();
     const open=()=>{
       // Save the parent's pre-transition viewport for the return action.
+      this.selectionGeneration++;
       this.levels.update(stack => [...stack.slice(0,-1), current, {data,path:[...current.path,id],view:home(data)}]);
       this.selected.emit(undefined);
     };
@@ -1983,35 +2178,146 @@ export class NativeMap {
     if(this.disposed)return;
     if (this.levels().length === 1) return;
     this.stop();
+    this.selectionGeneration++;
     this.levels.update(stack => stack.slice(0, -1));
     this.selected.emit(this.selection());
   }
 
-  reset() {
+  private dropInsetOverride(id:string) {
+    if(this.cameraControlled(id)||this.insetZoom()?.id===id)return;
+    this.insetCameras.update(all=>{
+      const next=new Map(all);next.delete(id);return next;
+    });
+  }
+
+  reset(animate=false) {
     if(this.disposed)return;
     this.stop();
+    this.cancelInsets();
+    const generation=++this.selectionGeneration;
     this.pendingRoll.set(undefined);
-    this.update({...home(this.source()), selected: undefined,center:undefined});
-    this.selected.emit(undefined);
+    const state=home(this.source());
+    const frame=this.frame();
+    // Keep the programmatic reset immediate by default. A direct user action
+    // uses the same camera timelines as the zoom controls, unless motion is reduced.
+    if(animate&&frame&&!this.externalCamera()&&this.source().navigation?.transitionDuration!==0&&
+       !this.accessibility.reduceMotion()&&typeof requestAnimationFrame==='function'){
+      const {camera,...local}=state;
+      this.update({...local,selected:undefined,center:undefined},false,false);
+      const base=this.base(),current=this.frame();
+      if(base?.status==='ok'&&current){
+        for(const [id] of this.insetCameras()){
+          if(this.cameraControlled(id)||this.insetZoom()?.id===id)continue;
+          const from=current.insets.find(i=>i.id===id)?.frame.camera;
+          const to=base.value.insets.find(i=>i.id===id)?.frame.camera;
+          if(!from||!to||(from.zoom===to.zoom&&from.panX===to.panX&&from.panY===to.panY))this.dropInsetOverride(id);
+          else this.moveInset(id,from,to,false,true);
+        }
+        this.moveCamera(current.camera,camera,undefined,undefined,false);
+        if(!this.disposed&&generation===this.selectionGeneration)this.selected.emit(undefined);
+        return;
+      }
+    }
+    // Drop local overrides so each inset returns to its own initial camera.
+    // The bound camera remains owned by the caller, even with linked zoom.
+    const bound=this.insetZoom();
+    if(this.insetCameras().size)this.insetCameras.set(bound?new Map([[bound.id,bound]]):new Map());
+    this.update({...state, selected: undefined,center:undefined},false,false);
+    // A camera listener can change the selection or unmount the map.
+    if(!this.disposed&&generation===this.selectionGeneration)this.selected.emit(undefined);
+  }
+
+  /** Drive an orthographic drag from an external pointer surface. Offsets are
+   * cumulative logical pixels from pointer-down, in the main map's axes. */
+  beginGlobeDrag() {
+    if(this.disposed || !this.spins() || !this.touchEnabled() || this.editLayer() || this.shapeEditing())return;
+    const radius=this.frame()?.transform.scale;
+    if(!radius || !Number.isFinite(radius))return;
+    this.stop();
+    const source=this.source(),generation=this.cameraGeneration;
+    const original=this.level().view.center,center=this.center()??[0,0],roll=this.roll();
+    let closed=false;
+    const active=()=>!closed && !this.disposed && this.cameraGeneration===generation && this.source()===source;
+    return {
+      move:(dx:number,dy:number)=>{
+        if(active() && Number.isFinite(dx) && Number.isFinite(dy))
+          this.drawTurn(draggedCenter(center,roll,radius,dx,dy),radius);
+      },
+      finish:(cancel=false)=>{
+        if(!active())return;
+        closed=true;
+        this.settleTurn(cancel);
+        if(cancel && this.level().view.center!==original)this.update({center:original});
+      },
+    };
   }
 
   protected turn() {
-    if(!this.globe()) return this.rotate(30);
+    if(this.disposed)return;
+    if(!this.globe()){
+      this.stop();
+      this.applyRoll((this.roll()+30)%360,true);
+      return;
+    }
+    this.animateGlobeTurn();
+  }
+
+  // A relative button advances longitude, without changing zoom, pan or roll.
+  // Repeated clicks retarget from the current rendered center and queue 30°
+  // relative to the preceding destination. Other camera commands interrupt it.
+  private globeTurnTarget?:{source:NativeMapData;center:Position};
+  private animateGlobeTurn() {
+    if(this.disposed||!this.frame())return;
+    const source=this.source(),from=this.center()??[0,0] as Position;
+    const target=this.globeTurnTarget?.source===source?this.globeTurnTarget.center:from;
+    const to:Position=[target[0]+30,target[1]];
     this.stop();
-    const [longitude,latitude]=this.center()??[0,0];
-    this.update({center:[longitude+30,latitude]});
+    const requested=source.navigation?.transitionDuration;
+    const duration=requested!==undefined&&requested>=0&&requested<=1000?requested:300;
+    if(!duration||this.accessibility.reduceMotion()||typeof requestAnimationFrame!=='function') {
+      this.update({center:to});return;
+    }
+    this.globeTurnTarget={source,center:to};
+    const generation=this.cameraGeneration,start=performance.now();
+    const tick=()=>{
+      if(generation!==this.cameraGeneration)return;
+      if(this.source()!==source)return this.stop();
+      const t=this.accessibility.reduceMotion()?1:Math.min(1,(performance.now()-start)/duration);
+      const progress=t*t*(3-2*t);
+      this.update({center:[from[0]+(to[0]-from[0])*progress,from[1]+(to[1]-from[1])*progress]});
+      if(generation!==this.cameraGeneration)return;
+      this.animation=t<1?requestAnimationFrame(tick):undefined;
+      if(t===1)this.globeTurnTarget=undefined;
+    };
+    this.animation=requestAnimationFrame(tick);
   }
 
   rotate(delta: number) {
     if(this.disposed)return;
     this.stop();
     if (!this.source().raster && Number.isFinite(delta) && this.source().map.coordinateSpace === 'geographic') {
-      this.update({roll: (this.roll() + delta) % 360});
+      this.applyRoll((this.roll() + delta%360) % 360);
     }
   }
 
-  private stop() {
+  private applyRoll(roll:number,step=false) {
+    const plan=this.projectionPlan();
+    if(!plan||!Number.isFinite(roll))return;
+    let candidate=plan(roll);
+    // A polygon touching a pole can make a single orientation ambiguous.
+    // Only the relative button may advance to the next tick. An exact
+    // controller or gesture request must never silently pick another angle.
+    if(step&&candidate.status==='invalid'&&candidate.diagnostic.code==='UNSUPPORTED_ROTATED_GEOMETRY'){
+      roll=(roll+30)%360;
+      candidate=plan(roll);
+    }
+    if(candidate.status==='ok'&&this.frameFor(candidate))this.update({roll});
+  }
+
+  private stop(duringGesture=false) {
+    if(!duringGesture)this.gestureRevision.update(n=>n+1);
     this.cameraGeneration++;
+    this.globeTurnTarget=undefined;
     this.dragCenter.set(undefined);
     if (this.animation !== undefined) cancelAnimationFrame(this.animation);
     this.animation = undefined;
@@ -2053,7 +2359,7 @@ export class NativeMap {
   }
 
   // Keep the recognizers stable throughout a pan. At normal zoom the page owns vertical drag.
-  private readonly pinchZoom = signal<number | undefined>(undefined);
+  private readonly pinchZoom = linkedSignal<number | undefined>(()=>{this.gestureSpace();return undefined;});
   private readonly spins=computed(()=>this.globe() && this.source().navigation?.drag!=='pan');
   private readonly doubleEnabled=computed(()=>this.touchEnabled() && this.source().navigation?.doubleClick!==false && !this.editLayer() && !this.shapeEditing());
   private readonly canPan = computed(() => this.touchEnabled() && (this.source().touchInteraction==='map' ||
@@ -2066,7 +2372,12 @@ export class NativeMap {
     const map = this;
     // A twist can leave one stationary finger inside the tap recognizer on iOS.
     // Remember all contacts even when the last pointer-up reports one finger.
-    const touch = {multi:false, radius:0};
+    const touch:{
+      multi:boolean;radius:number;angle:number;
+      panSpace?:object;pinchSpace?:object;rotation?:object;
+      drag?:PointDrag;pan?:MapCamera;panFrame?:MapFrame;panCenter?:Position;pinch?:MapFrame;
+    }={multi:false,radius:0,angle:0};
+    const active=(space?:object)=>!map.disposed && space===map.gestureSpace();
     const double=Gesture.Tap().withTestId('map-double').numberOfTaps(2).maxDelay(250).maxDistance(8)
       .enabled(this.doubleEnabled()).runOnJS(true)
       .onEnd((e,ok)=>{if(ok && !touch.multi && e.numberOfPointers<=1)map.doubleTap(e);});
@@ -2091,85 +2402,95 @@ export class NativeMap {
         map.spins()?Gesture.Pan().activeOffsetX([-8,8]).failOffsetY([-15,15]):Gesture.Pan().minDistance(8))
         .enabled(map.canPan()).maxPointers(1).runOnJS(true)
         .onBegin(event=>{
-          map.drag=undefined;
+          touch.drag=undefined;
           if(map.shapeEditing()){map.editor()?.begin(event);return;}
           const frame=map.frame(),layerId=map.editLayer();
           if(!frame||!layerId) return;
           const target=targetAt(frame,event);
           const coordinate=dragCoordinate(frame,event);
           if(coordinate && target?.kind==='point' && target.layerId===layerId)
-            map.drag={id:target.id,layerId,coordinate,phase:'move'};
+            touch.drag={id:target.id,layerId,coordinate,phase:'move'};
         })
         .onStart(() => {
-          map.stop(); map.panFrame=map.frame(); map.pan = map.panFrame?.camera;
-          map.panCenter=map.spins()?map.center()??[0,0]:undefined;
+          map.stop(true); touch.panSpace=map.gestureSpace(); touch.panFrame=map.frame(); touch.pan = touch.panFrame?.camera;
+          touch.panCenter=map.spins()?map.center()??[0,0]:undefined;
           // Radius is constant during a drag. Avoid forcing an orthographic
           // reprojection for each raw move before Angular paints the frame.
-          touch.radius=map.panCenter ? map.frame()?.transform.scale ?? 0 : 0;
+          touch.radius=touch.panCenter ? map.frame()?.transform.scale ?? 0 : 0;
         })
         .onUpdate(event => {
+          if(map.disposed)return;
           if(map.shapeEditing()&&map.editor()?.isDragging()){
             if(event.numberOfPointers!==1)map.editor()?.cancel('multitouch');
-            else if(map.pan)map.editor()?.move(event);
+            else if(touch.pan)map.editor()?.move(event);
             return;
           }
           if(map.editLayer()){
             const frame=map.frame();
-            if(!frame || !map.pan || !map.drag || event.numberOfPointers!==1) return;
+            if(!frame || !touch.pan || !touch.drag || event.numberOfPointers!==1) return;
             const coordinate=dragCoordinate(frame,event);
             if(coordinate){
-              map.drag={...map.drag,coordinate};
-              map.pointDrag.emit(map.drag);
+              touch.drag={...touch.drag,coordinate};
+              map.pointDrag.emit(touch.drag);
             }
             return;
           }
-          if(map.panCenter && map.pan && event.numberOfPointers===1){
+          if(!active(touch.panSpace))return;
+          if(touch.panCenter && touch.pan && event.numberOfPointers===1){
             const radius=touch.radius;
             if (!radius || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
-            map.drawTurn(draggedCenter(map.panCenter,map.roll(),radius,event.translationX,event.translationY),radius);
+            map.drawTurn(draggedCenter(touch.panCenter,map.roll(),radius,event.translationX,event.translationY),radius);
             return;
           }
-          if (map.pan && event.numberOfPointers === 1 && Number.isFinite(event.translationX)
-              && Number.isFinite(event.translationY) && map.panFrame) map.update({camera: constrainPan(map.panFrame,{
-            zoom: map.pan.zoom, panX: map.pan.panX + event.translationX, panY: map.pan.panY + event.translationY,
+          if (touch.pan && event.numberOfPointers === 1 && Number.isFinite(event.translationX)
+              && Number.isFinite(event.translationY) && touch.panFrame) map.update({camera: constrainPan(touch.panFrame,{
+            zoom: touch.pan.zoom, panX: touch.pan.panX + event.translationX, panY: touch.pan.panY + event.translationY,
           },map.source().navigation)});
         }).onFinalize((event,success) => {
+          if(map.disposed)return;
           const editing=map.editor()?.isDragging();
           if(editing){
-            if(success&&map.pan&&event.numberOfPointers<=1)map.editor()?.move(event,true);
+            if(success&&touch.pan&&event.numberOfPointers<=1)map.editor()?.move(event,true);
             else map.editor()?.cancel();
           }
-          const drag=map.drag,frame=drag && map.frame();
-          map.drag=undefined;
-          if(drag && map.pan && frame){
+          const drag=touch.drag,frame=drag && map.frame();
+          touch.drag=undefined;
+          if(drag && touch.pan && frame){
             const coordinate=success?dragCoordinate(frame,event):undefined;
             map.pointDrag.emit({...drag,coordinate:coordinate??drag.coordinate,phase:coordinate?'commit':'cancel'});
           }
+          const valid=active(touch.panSpace),pan=touch.pan,center=touch.panCenter;
+          touch.panSpace=undefined; touch.panFrame=undefined; touch.pan=undefined; touch.panCenter=undefined;
+          if(!valid)return;
           map.settleTurn(success===false);
-          if(success===false && map.pan && !map.editLayer() && !editing){
-            if(map.panCenter)map.update({center:map.panCenter});
-            else map.update({camera:map.pan});
+          if(success===false && pan && !map.editLayer() && !editing){
+            if(center)map.update({center});
+            else map.update({camera:pan});
           }
-          map.panFrame=undefined; map.pan = undefined; map.panCenter=undefined;
         }),
       Gesture.Pinch().enabled(map.touchEnabled()).runOnJS(true)
-        .onStart(() => { touch.multi=true; map.editor()?.cancel('multitouch'); map.settleTurn(); map.stop(); map.pan = undefined; map.pinch = map.frame(); map.pinchZoom.set(map.pinch?.camera.zoom); })
+        .onStart(() => { touch.multi=true; map.editor()?.cancel('multitouch'); map.settleTurn(); map.stop(true); touch.pinchSpace=map.gestureSpace(); touch.pan = undefined; touch.pinch = map.frame(); map.pinchZoom.set(touch.pinch?.camera.zoom); })
         .onUpdate(event => {
-          if (map.pinch && event.scale > 0 && [event.scale, event.focalX, event.focalY].every(Number.isFinite)) {
-            map.update({camera: constrainPan(map.pinch,zoom(map.pinch, event.scale, {x: event.focalX, y: event.focalY}),map.source().navigation)});
+          if (active(touch.pinchSpace) && touch.pinch && event.scale > 0 && [event.scale, event.focalX, event.focalY].every(Number.isFinite)) {
+            map.update({camera: constrainPan(touch.pinch,zoom(touch.pinch, event.scale, {x: event.focalX, y: event.focalY}),map.source().navigation)});
           }
         }).onFinalize((_,ok) => {
-          if(ok===false && map.pinch)map.cancelPinch(map.pinch,'main');
-          map.pinch = undefined;
+          const valid=active(touch.pinchSpace),start=touch.pinch;
+          touch.pinchSpace=undefined; touch.pinch=undefined;
+          if(!valid)return;
+          if(ok===false && start)map.cancelPinch(start,'main');
           map.pinchZoom.set(undefined);
         }),
       Gesture.Rotation().enabled(map.touchEnabled()).runOnJS(true)
-        .onStart(() => { touch.multi=true; map.settleTurn(); map.stop(); map.angle = map.roll(); })
-        .onUpdate(event => map.updateRoll(event.rotation))
+        .onStart(() => { touch.multi=true; map.settleTurn(); map.stop(true); touch.rotation=map.gestureSpace(); touch.angle = map.roll(); })
+        .onUpdate(event => {if(active(touch.rotation))map.updateRoll(touch.angle,event.rotation);})
         .onFinalize((event, success) => {
+          if(!active(touch.rotation))return;
+          touch.rotation=undefined;
+          if(success===false && touch.angle!==map.roll())map.applyRoll(touch.angle);
           if (success && map.pendingRoll() !== undefined) {
-            map.updateRoll(event.rotation);
-            map.rotate(map.pendingRoll()! - map.roll());
+            map.updateRoll(touch.angle,event.rotation);
+            map.applyRoll(map.pendingRoll()!);
           }
           map.pendingRoll.set(undefined);
         }),

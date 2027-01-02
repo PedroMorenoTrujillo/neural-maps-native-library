@@ -1,3 +1,4 @@
+import {turnFractions} from './turn-fractions.js';
 import type {MapFrame, Position, XY} from '@neural-maps/core';
 
 /** Undo Core's screen rotation before converting the drag to angular motion. */
@@ -16,11 +17,11 @@ export interface GlobeSector {
 const circle = Math.PI*2;
 function sectors(rows:readonly GlobeSector[]) {
   const valid=rows.filter(s=>Number.isFinite(s.weight)&&s.weight>0&&s.radius>1&&s.radius<=2.1&&/^#[a-f0-9]{6}$/i.test(s.color));
-  const sum=valid.reduce((n,s)=>n+s.weight,0);
+  const fractions=turnFractions(valid,s=>s.weight);
   let angle=0;
-  return valid.map(row=>{
+  return valid.map((row,index)=>{
     const start=angle;
-    angle+=circle*row.weight/sum;
+    angle+=circle*fractions[index];
     return {...row,start,end:angle};
   });
 }

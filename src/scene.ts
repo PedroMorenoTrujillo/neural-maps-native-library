@@ -5,7 +5,7 @@ import {clipInset,insetSize,insetPoint} from './insets.js';
 import type {ExportFragments,ViewFragments} from './export-layers.js';
 import {paint,textureImage,rasterSvg,type LocalRaster,type MapPaint} from './presentation.js';
 import type {MapPlanOptions,MapLayerOrderEntry,MapInsetOptions,MapDrawTarget} from '@neural-maps/core';
-import {chartSvg,highlightSvg} from './studio.js';
+import {chartSvg,highlightSvg,insideViewport} from './studio.js';
 import {globeSvg,sectorAt,type GlobeSector} from './globe.js';
 import {surfaceImage,type NativeSurface} from './surface.js';
 import {isPreparedPointImage} from '@neural-maps/core';
@@ -60,6 +60,8 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   onEvent?:(event:import('./state.js').NativeMapEvent)=>void;
   onEventError?:(error:unknown)=>void;
   showControls?: boolean;
+  /** Hide only the turn button. Controller and touch rotation stay available. */
+  showRotateControl?: boolean;
   annotationSources?: import('./exports.js').AnnotationSources;
   showLabels?: boolean;
   showLegend?: boolean;
@@ -76,7 +78,10 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   preserveViewOnUpdate?: boolean;
   tooltip?:import('./tooltip.js').NativeTooltipOptions;
   navigation?: import('./navigation.js').NativeNavigation;
+  /** Expand a cluster when the user activates it (default true). */
   clusterZoom?: boolean;
+  /** Center and zoom one step on an activated individual point (default false). */
+  pointZoom?: boolean;
   interaction?: MapInteractionOptions;
   itemAppearance?:NativeItemAppearance;
   /** Default auto gives one-finger scrolling to the page at 1×. */
@@ -108,6 +113,8 @@ export interface NativeMapData extends MapDecorations, Pick<MapPlanOptions,
   animateDrilldown?: boolean;
   /** Compact overview linked to the projected viewport. */
   overview?: boolean;
+  /** Opt in to navigating the main camera from the overview. Defaults to informational only. */
+  overviewInteraction?: boolean;
   pointLayers?: readonly PreparedPointLayer[];
   routeLayers?: readonly PreparedRouteLayer[];
   tileLayers?: readonly PreparedTileLayer[];
@@ -186,6 +193,7 @@ export function zoom(frame: MapFrame, factor: number, anchor?: XY) {
 }
 
 export function regionAt(frame: MapFrame, point: XY) {
+  if(!insideViewport(frame,point))return;
   return hitTestMap(frame, point.x, point.y)?.id;
 }
 
@@ -236,6 +244,7 @@ function containsLabel(point:XY,label:XY & {rotation?:number;width:number},heigh
 export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:(pos:Position)=>number|undefined},
     options?:CaptionOptions & Pick<NativeMapData,'sectors'|'trackRegions'|'interaction'>,
     capability:'hover'|'selection'='selection'): NativeMapTarget | undefined {
+  if(!insideViewport(frame,point))return;
   const inset=mapInsetAt(frame,point.x,point.y);
   if(options?.annotationLayers?.length) {
     const local=inset?insetPoint(inset,{x:point.x-inset.bounds.left,y:point.y-inset.bounds.top}):point;
@@ -326,6 +335,17 @@ export function targetAt(frame: MapFrame, point: XY, surface?:{id:string;sample:
 }
 
 export function describe(frame: MapFrame, target: NativeMapTarget, path: readonly string[],options?:CaptionOptions): NativeMapSelection | undefined {
+  const item=describeItem(frame,target,path,options);
+  if(!item)return;
+  // Never freeze caller-owned targets, Core records or the live drill stack.
+  // All listeners, including Angular outputs, share this snapshot.
+  item.path=Object.freeze([...path]);
+  if(item.memberIds)item.memberIds=Object.freeze([...item.memberIds]);
+  if(item.annotation)item.annotation=Object.freeze({...item.annotation});
+  return Object.freeze(item);
+}
+
+function describeItem(frame: MapFrame, target: NativeMapTarget, path: readonly string[],options?:CaptionOptions): NativeMapSelection | undefined {
   if(target.kind==='annotation') {
     if(target.layerId!==undefined) {
       const annotation=shapes(frame,options?.annotationLayers).find(a=>a.source.interactive&&
@@ -392,6 +412,17 @@ export function resolveReference(frame:MapFrame,reference:NativeItemReference,pa
     } else if(kind==='tile'&&viewId==='main')return describe(frame,{kind,id,layerId,viewId},path);
   }
   return;
+}
+
+/** Center an individual rendered point at the next bounded camera step. */
+export function pointCamera(frame:MapFrame,layerId:string,id:string,factor:number) {
+  const point=getMapPoint(frame,layerId,id);
+  const maxZoom=Math.min(frame.cameraLimits[1],frame.camera.zoom*factor);
+  if(!point||point.count!==1||point.radius<=0||maxZoom<=frame.camera.zoom+1e-6)return;
+  // Planned pixels also cover projected points and region-relative placements.
+  const fitted=fitMapBounds(frame,{left:point.x,right:point.x,top:point.y,bottom:point.y},
+    {space:'pixels',padding:0,maxZoom});
+  return fitted.status==='ok'?fitted.value:undefined;
 }
 
 export function clusterCamera(frame: MapFrame, layerId: string, id: string) {
